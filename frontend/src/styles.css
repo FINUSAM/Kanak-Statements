@@ -141,3 +141,16 @@ tr.dup td{color:#9aa0ab}
 .lines-table td{padding:5px 4px;border:0}
 .lines-table input{width:120px;text-align:right}
 @media (max-width:860px){.app{flex-direction:column}.side{width:auto;height:auto;position:static;display:flex;overflow-x:auto;padding:10px;gap:4px}.logo{padding:6px 10px}.side a{white-space:nowrap}main{padding:16px}}
+
+/* searchable account picker */
+.acs{position:relative;display:inline-block;min-width:180px;vertical-align:middle}
+.acs input{width:100%;padding-right:24px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%236b7385'/%3E%3C/svg%3E") no-repeat right 9px center;cursor:pointer;text-overflow:ellipsis}
+.acs input:focus{cursor:text;outline:2px solid var(--brand-soft);border-color:var(--brand)}
+.f .acs{display:block;width:100%}
+.acs-list{z-index:1000;overflow-y:auto;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(20,25,37,.16);padding:4px 0}
+.acs-root{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);padding:8px 12px 2px}
+.acs-opt{padding:6px 12px 6px 20px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.acs-opt.mut{padding-left:12px;color:var(--muted)}
+.acs-opt.on{background:var(--brand-soft)}
+.acs-opt.sel{font-weight:600}
+.acs-empty{padding:8px 12px;color:var(--muted)}

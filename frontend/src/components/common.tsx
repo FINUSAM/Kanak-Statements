@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import { FlatAccount, loadAccounts, onAccountsChanged } from "../api";
 
 export function useAccounts(): FlatAccount[] {
@@ -26,7 +26,7 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
 
 export function Drawer({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   useEffect(() => {
-    const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const h = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && onClose(); // a picker may have used this Esc
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
@@ -45,26 +45,98 @@ export function ErrorBox({ error }: { error: string | null }) {
 type Filter = (a: FlatAccount) => boolean;
 export const pickable: Filter = (a) => !a.is_group && !a.archived;
 
-/** A <select> of accounts, grouped by top-level type, showing the path without the root. */
+/** Searchable account picker: type any part of the path ("ajr", "food eat"), arrows + Enter to pick. */
 export function AccountSelect({ value, onChange, filter = pickable, placeholder = "Choose account…", accounts, style, className }: {
   value: number | null | undefined; onChange: (id: number | null) => void; filter?: Filter; placeholder?: string;
   accounts?: FlatAccount[]; style?: React.CSSProperties; className?: string;
 }) {
   const all = useAccounts();
   const list = (accounts ?? all).filter(filter);
-  const groups: Record<string, FlatAccount[]> = {};
-  for (const a of list) (groups[a.path.split(" › ")[0]] ??= []).push(a);
+  const label = (a: FlatAccount) => a.path.split(" › ").slice(1).join(" › ") || a.name;
+  const selected = list.find((a) => a.id === value) ?? null;
+
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const [pos, setPos] = useState<{ left: number; width: number; top?: number; bottom?: number; maxHeight: number } | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = list.filter((a) => { const p = a.path.toLowerCase(); return words.every((w) => p.includes(w)); });
+  // first option (index 0) clears the choice; only offered when not searching
+  const options: (FlatAccount | null)[] = words.length ? matches : [null, ...matches];
+
+  const place = () => {
+    const r = inputRef.current?.getBoundingClientRect();
+    if (!r) return;
+    const below = window.innerHeight - r.bottom - 8, above = r.top - 8;
+    const width = Math.max(r.width, 260), left = Math.min(r.left, window.innerWidth - width - 8);
+    setPos(below >= 220 || below >= above
+      ? { left, width, top: r.bottom + 2, maxHeight: Math.min(320, below) }
+      : { left, width, bottom: window.innerHeight - r.top + 2, maxHeight: Math.min(320, above) });
+  };
+  function show() {
+    if (open) return;
+    setQuery("");
+    setActive(Math.max(0, options.findIndex((o) => o?.id === value)));
+    place();
+    setOpen(true);
+  }
+  function pick(a: FlatAccount | null) {
+    setOpen(false);
+    setQuery("");
+    onChange(a ? a.id : null);
+  }
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: Event) => { if (!listRef.current?.contains(e.target as Node)) place(); };
+    window.addEventListener("scroll", h, true);
+    window.addEventListener("resize", h);
+    return () => { window.removeEventListener("scroll", h, true); window.removeEventListener("resize", h); };
+  }, [open]);
+  useEffect(() => { listRef.current?.querySelector(".on")?.scrollIntoView({ block: "nearest" }); }, [active, open]);
+
+  function onKey(e: React.KeyboardEvent) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!open) return show();
+      const n = options.length;
+      if (n) setActive((i) => (i + (e.key === "ArrowDown" ? 1 : -1) + n) % n);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (open && options[active] !== undefined) pick(options[active]); else show();
+    } else if (e.key === "Escape") {
+      if (open) { e.preventDefault(); e.stopPropagation(); setOpen(false); setQuery(""); }
+    }
+  }
+
+  let lastRoot = "";
   return (
-    <select value={value ?? ""} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)} style={style} className={className}>
-      <option value="">{placeholder}</option>
-      {Object.entries(groups).map(([root, accs]) => (
-        <optgroup key={root} label={root}>
-          {accs.map((a) => (
-            <option key={a.id} value={a.id}>{a.path.split(" › ").slice(1).join(" › ") || a.name}</option>
-          ))}
-        </optgroup>
-      ))}
-    </select>
+    <span className={`acs${className ? ` ${className}` : ""}`} style={style}>
+      <input ref={inputRef} value={open ? query : selected ? label(selected) : ""} placeholder={open && selected ? label(selected) : placeholder}
+        onChange={(e) => { setQuery(e.target.value); setActive(0); if (!open) show(); }}
+        onFocus={show} onClick={show} onBlur={() => { setOpen(false); setQuery(""); }} onKeyDown={onKey}
+        role="combobox" aria-expanded={open} autoComplete="off" spellCheck={false} />
+      {open && pos && (
+        <div ref={listRef} className="acs-list" style={{ position: "fixed", left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxHeight }}
+          onMouseDown={(e) => e.preventDefault()}>
+          {options.length === 0 && <div className="acs-empty">No account matches “{query}”</div>}
+          {options.map((a, i) => {
+            const root = a ? a.path.split(" › ")[0] : "";
+            const head = a && root !== lastRoot ? <div className="acs-root">{root}</div> : null;
+            if (a) lastRoot = root;
+            return (
+              <div key={a ? a.id : "none"}>
+                {head}
+                <div className={`acs-opt${i === active ? " on" : ""}${a && a.id === value ? " sel" : ""}${a ? "" : " mut"}`}
+                  onMouseEnter={() => setActive(i)} onClick={() => pick(a)}>{a ? label(a) : placeholder}</div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </span>
   );
 }
 

@@ -104,7 +104,7 @@ export default function Transactions() {
         </div>
       </div>
 
-      {open && <TxnDrawer txn={open} onClose={() => setOpen(null)} onChanged={() => { setOpen(null); refresh(); }} />}
+      {open && <TxnDrawer key={open.id} txn={open} onClose={() => setOpen(null)} onChanged={() => { setOpen(null); refresh(); }} />}
       {manual && (
         <Drawer onClose={() => setManual(false)}>
           <h3>Manual entry</h3>
