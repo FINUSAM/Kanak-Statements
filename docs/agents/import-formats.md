@@ -92,7 +92,11 @@ Points that are easy to get wrong:
   - `previous_due`, if printed
   - `min_due`
 
-  With `due` and no running balance, the importer derives the opening balance as closing − sum(rows). The continuity check compares it with the previous statement's closing balance, so a missing month is caught.
+  With `due` and no running balance, the importer derives the opening balance as closing − sum(rows). Continuity (`importer._statement_continuity`) finds the committed statements just before and after this one by period:
+  - if the summary prints where the statement starts (`previous_due` or `opening`), it checks this opening against the previous closing, and this closing against the next opening;
+  - otherwise (each statement bills only its own cycle, like slice), it checks that the printed `period`s join up, so `meta.period` matters.
+
+  Either way a missing month is caught, and an older month can be imported later.
 - **dedupe**: `["ref"]` only if every row has a unique ref. Otherwise use `["date", "amount", "balance"]` when there's a running balance, or `["date", "amount", "description"]` when there isn't. The same key within one file is counted, so two identical rows survive.
 - **stop_at**: always set it when text after the table could look like rows (rewards tables, GST, glossary).
 - **Lines mode**:

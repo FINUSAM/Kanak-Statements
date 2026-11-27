@@ -184,11 +184,14 @@ def _rupees(paise: int, decimals: bool = False) -> str:
 
 def slice_card_pdf(spends: list[tuple[date, str, int]], credits: list[tuple[date, str, int]] = (),
                    due: int | None = None, last4: str = "4321", period: str = "13 OCT - 12 NOV",
-                   due_on: str = "28 Nov", password: str | None = None) -> bytes:
+                   due_on: str = "28 Nov", password: str | None = None, excess: tuple[date, int] | None = None) -> bytes:
     """Mirrors the slice credit card PDF: a summary page, then one 3-line block per transaction
-    (merchant + amount / avatar letter / date and channel), 10 per page. Amounts are positive paise."""
+    (merchant + amount / avatar letter / date and channel), 10 per page. Amounts are positive paise.
+    Each statement bills only its own cycle. excess: (date, paise) of an "Excess balance" line, which the
+    real file lists among the spends (no avatar, no channel) but sums on its own line in the summary."""
     total_sp, total_cr = sum(a for _, _, a in spends), sum(a for _, _, a in credits)
-    due = total_sp - total_cr if due is None else due
+    ex = excess[1] if excess else 0
+    due = total_sp + ex - total_cr if due is None else due
     pages = [[
         (18, 534, "TEST's"), (18, 516, "Credit card statement"),
         (18, 494, "X X X X   X X X X   X X X X   " + " ".join(last4)), (18, 473, period),
@@ -197,17 +200,22 @@ def slice_card_pdf(spends: list[tuple[date, str, int]], credits: list[tuple[date
         (18, 320, "Spends"), (200, 320, _rupees(total_sp, True)),
         (18, 293, "Refunds & repayments"), (220, 293, _rupees(total_cr, True)),
         (18, 254, "Interest"), (226, 254, "₹0.00"), (18, 227, "Surcharge"), (226, 227, "₹0.00"),
+        *([(18, 205, "Excess balance"), (200, 205, _rupees(ex, True))] if excess else []),
         (18, 184, "Total amount due"), (190, 184, _rupees(due, True)),
         (18, 169, f"Min amount due {_rupees(due // 20, True)}"),
     ]]
-    for title, rows in (("Spends", spends), ("Refunds & repayments", credits)):
+    spend_rows = list(spends) + ([(excess[0], "Excess balance", ex)] if excess else [])
+    for title, rows in (("Spends", spend_rows), ("Refunds & repayments", credits)):
         rows = sorted(rows, key=lambda r: r[0], reverse=True)  # newest first, like the app
         for start in range(0, len(rows), 10):
             page, y = [(18, 578, title)], 543
             for d, name, amt in rows[start:start + 10]:
                 shown = name if len(name) <= 15 else name[:15] + "…"
-                page += [(57, y, shown), (222, y, _rupees(amt)), (28, y - 9, name[0].upper()),
-                         (57, y - 16, f"{d.day} {d:%b} '{d:%y} • UPI")]
+                if name == "Excess balance":
+                    page += [(57, y, shown), (222, y, _rupees(amt)), (57, y - 16, f"{d.day} {d:%b} '{d:%y}")]
+                else:
+                    page += [(57, y, shown), (222, y, _rupees(amt)), (28, y - 9, name[0].upper()),
+                             (57, y - 16, f"{d.day} {d:%b} '{d:%y} • UPI")]
                 y -= 56
             pages.append(page)
     pages.append([(18, 578, "GST details"), (18, 549, "IGST"), (236, 549, "₹0"),

@@ -1,0 +1,41 @@
+{
+  "key": "slice_credit_card_pdf",
+  "version": 1,
+  "name": "slice · Credit card (PDF)",
+  "bank": "slice small finance bank",
+  "account_kind": "credit_card",
+  "notes": "Phone-sized PDF. Page 1 has the card number, period, due date and a summary. Then one block per spend: merchant + amount, an avatar letter, then date and channel. No running balance, so the summary is the check. The period has no year; it is taken from the transaction dates.",
+  "detect": {"text_any": ["slice"]},
+  "pdf": {
+    "mode": "lines",
+    "record": [
+      "^(?P<description>.+?)  (?P<amount>[+-]?₹\\s?[\\d,]+(?:\\.\\d{1,2})?)$",
+      "^(?P<date>\\d{1,2} [A-Za-z]{3} '\\d{2})(?:\\s*•\\s*(?P<type_code>.+))?$"
+    ],
+    "ignore": ["^[A-Za-z0-9]{1,2}$"],
+    "sections": [
+      {"match": "^Spends$", "sign": "debit"},
+      {"match": "^(?i:refunds|repayments|payments|credits)", "sign": "credit"}
+    ],
+    "credit_if": "•\\s*(?i:refund|repayment|reversal|cashback)",
+    "default_sign": "debit"
+  },
+  "date_formats": ["%d %b '%y"],
+  "stop_at": ["GST details"],
+  "description": {"strip": ["\\s*…$"]},
+  "meta": {
+    "account_number": {"pattern": "^(?:X\\s*){8,}(?P<value>(?:\\d\\s*){4})$"},
+    "period": {"pattern": "^(?P<value>\\d{1,2} [A-Za-z]{3} - \\d{1,2} [A-Za-z]{3})$"},
+    "due_date": "Due on"
+  },
+  "summary": {
+    "style": "pairs",
+    "fields": {
+      "debits": ["Spends", "Interest", "Surcharge"],
+      "credits": "Refunds & repayments",
+      "due": "Total amount due",
+      "min_due": "Min amount due"
+    }
+  },
+  "dedupe": ["date", "amount", "description"]
+}

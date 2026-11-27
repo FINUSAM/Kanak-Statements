@@ -83,14 +83,17 @@ def test_card_payment_pairs_and_next_statement_continues(client):
     preview(client, b, sbi)
     client.post(f"/api/imports/{b['batch_id']}/commit")
 
-    dec = [(date(2026, 12, 2), "Bakery", 25000)]
-    nxt = slice_card_pdf(dec, credits=[(date(2026, 11, 21), "Repayment", SPENT)], due=25000, period="13 NOV - 12 DEC", due_on="28 Dec")
+    # next cycle: spent more, and repaid part of it during the cycle (that repayment is listed; payments
+    # of the earlier bill are not). Each statement bills only its own cycle, so the periods must join up.
+    dec = [(date(2026, 12, 2), "Bakery", SPENT + 25000)]
+    nxt = slice_card_pdf(dec, credits=[(date(2026, 11, 21), "Repayment", SPENT)], period="13 NOV - 12 DEC", due_on="28 Dec")
     up2 = upload(client, nxt).json()
     p = preview(client, up2, card)
-    assert [r["amount"] for r in p["rows"]] == [SPENT, -25000]  # the refunds section is money in
+    assert [r["amount"] for r in p["rows"]] == [SPENT, -(SPENT + 25000)]  # the refunds section is money in
     c = checks(p)
     assert c["summary"]["status"] == "pass"
-    assert c["continuity"]["status"] == "pass", c["continuity"]  # opens where the last statement closed
+    assert c["continuity"]["status"] == "pass", c["continuity"]
+    assert "follows on from your statement ending 12 Nov 2026" in c["continuity"]["detail"]
     client.post(f"/api/imports/{up2['batch_id']}/commit")
 
     sugg = client.get("/api/transfers/suggestions").json()
@@ -103,10 +106,36 @@ def test_missing_card_statement_breaks_continuity(client):
     up = upload(client, slice_card_pdf(OCT_NOV)).json()
     preview(client, up, card)
     client.post(f"/api/imports/{up['batch_id']}/commit")
-    # skip a month: this statement's opening (previous due 500) is not where the last one closed
-    later = slice_card_pdf([(date(2027, 1, 3), "Bakery", 25000)], due=75000, period="13 DEC - 12 JAN", due_on="28 Jan")
-    p = preview(client, upload(client, later).json(), card)
-    assert checks(p)["continuity"]["status"] == "fail"
+    # skip a month: 13 Nov – 12 Dec is not imported
+    later = slice_card_pdf([(date(2027, 1, 3), "Bakery", 25000)], period="13 DEC - 12 JAN", due_on="28 Jan")
+    c = checks(preview(client, upload(client, later).json(), card))["continuity"]
+    assert c["status"] == "fail" and "13 Nov 2026 – 12 Dec 2026" in c["detail"], c
+
+
+def test_older_card_statement_imported_later_and_excess_balance(client):
+    """The month before an imported statement can be imported afterwards; "Excess balance" counts as money out."""
+    card = new_account(client, "Liabilities › Credit cards", "slice card", kind="credit_card")
+    up = upload(client, slice_card_pdf(OCT_NOV)).json()
+    preview(client, up, card)
+    client.post(f"/api/imports/{up['batch_id']}/commit")
+
+    sep = [(date(2026, 9, 14), "Tea stall", 20000), (date(2026, 10, 11), "Petrol pump", 50000)]
+    older = slice_card_pdf(sep, credits=[(date(2026, 9, 16), "Online shop", 45000)], excess=(date(2026, 9, 16), 35000),
+                           period="13 SEP - 12 OCT", due_on="28 Oct")
+    up2 = upload(client, older).json()
+    assert up2["detections"][0]["version"] == 2
+    p = preview(client, up2, card)
+    c = checks(p)
+    assert c["summary"]["status"] == "pass", c["summary"]  # spends + excess balance = rows' money out
+    assert sorted(r["amount"] for r in p["rows"]) == [-50000, -35000, -20000, 45000]
+    assert c["continuity"]["status"] == "pass" and "leads into your statement from 13 Oct 2026" in c["continuity"]["detail"]
+    assert p["summary"]["due"] == 60000
+    client.post(f"/api/imports/{up2['batch_id']}/commit")
+
+    # a statement two months earlier: the month in between is reported missing
+    jul = slice_card_pdf([(date(2026, 7, 20), "Tea stall", 1000)], period="13 JUL - 12 AUG", due_on="28 Aug")
+    c = checks(preview(client, upload(client, jul).json(), card))["continuity"]
+    assert c["status"] == "fail" and "13 Aug 2026 – 12 Sep 2026" in c["detail"], c
 
 
 def test_password_protected_pdf(client):

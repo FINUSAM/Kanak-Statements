@@ -1,10 +1,10 @@
 {
   "key": "slice_credit_card_pdf",
-  "version": 1,
+  "version": 2,
   "name": "slice · Credit card (PDF)",
   "bank": "slice small finance bank",
   "account_kind": "credit_card",
-  "notes": "Phone-sized PDF. Page 1 has the card number, period, due date and a summary. Then one block per spend: merchant + amount, an avatar letter, then date and channel. No running balance, so the summary is the check. The period has no year; it is taken from the transaction dates.",
+  "notes": "Phone-sized PDF. Page 1 has the card number, period, due date and a summary. Then one block per spend: merchant + amount, an avatar letter, then date and channel. No running balance, so the summary is the check. Each statement bills only its own cycle (no previous balance, and payments of earlier bills are not listed), so continuity is checked by the periods joining up. \"Excess balance\" (a credit balance moved out of the card) is listed among the spends but summed separately in the summary. The period has no year; it is taken from the transaction dates.",
   "detect": {"text_any": ["slice"]},
   "pdf": {
     "mode": "lines",
@@ -31,7 +31,7 @@
   "summary": {
     "style": "pairs",
     "fields": {
-      "debits": ["Spends", "Interest", "Surcharge"],
+      "debits": ["Spends", "Interest", "Surcharge", "Excess balance"],
       "credits": "Refunds & repayments",
       "due": "Total amount due",
       "min_due": "Min amount due"

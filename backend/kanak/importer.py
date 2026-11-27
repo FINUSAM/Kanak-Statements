@@ -193,6 +193,66 @@ def statement_balances(res) -> tuple[int | None, int | None]:
     return opening, closing
 
 
+def _statement_continuity(s: Session, res, account: Account, new_rows: list[dict], opening: int | None) -> dict:
+    """For files without a running balance. Finds the committed statements just before and just after
+    this one by period (so an older month can be imported later), then:
+    - when the statement prints where it starts (an opening or previous balance), checks that it opens
+      where the one before closed and closes where the one after opens;
+    - when each statement bills only its own cycle (no balance carried over, like slice), checks that
+      the periods join up with no days missing."""
+    batches = [b for b in s.scalars(select(ImportBatch).where(
+        ImportBatch.account_id == account.id, ImportBatch.status == "committed"))
+        if b.period_from is not None and b.period_to is not None]
+    if not batches:
+        return _check("continuity", "Continuity", "skip", "First import for this account")
+    if not new_rows:
+        return _check("continuity", "Continuity", "pass", "Nothing new in this file; everything was already imported")
+    meta, rows = res.meta or {}, res.rows
+    p_from = meta.get("period_from") or (rows[0]["date"] if rows else None)
+    p_to = meta.get("period_to") or (rows[-1]["date"] if rows else None)
+    if not p_from or not p_to:
+        return _check("continuity", "Continuity", "skip", "This file has no dates to compare")
+    start, end = date.fromisoformat(p_from), date.fromisoformat(p_to)
+    before = max((b for b in batches if b.period_to < start), key=lambda b: (b.period_to, b.id), default=None)
+    after = min((b for b in batches if b.period_from > end), key=lambda b: (b.period_from, b.id), default=None)
+    if before is None and after is None:
+        return _check("continuity", "Continuity", "skip", "No earlier or later statement for this account to compare with")
+
+    _, closing = statement_balances(res)
+    day = lambda d: f"{d:%d %b %Y}"  # noqa: E731
+    good, bad = [], []
+    if "opening" in (res.summary or {}) and opening is not None:
+        if before is not None and before.closing_balance is not None:
+            if opening == before.closing_balance:
+                good.append(f"It opens at {fmt_inr(opening)}, where your statement ending {day(before.period_to)} closed.")
+            else:
+                bad.append(f"Your statement ending {day(before.period_to)} closed at {fmt_inr(before.closing_balance)}, but this one "
+                           f"opens at {fmt_inr(opening)}. A statement in between may be missing.")
+        if after is not None and after.opening_balance is not None and closing is not None:
+            if closing == after.opening_balance:
+                good.append(f"It closes at {fmt_inr(closing)}, where your statement from {day(after.period_from)} opens.")
+            else:
+                bad.append(f"This one closes at {fmt_inr(closing)}, but your statement from {day(after.period_from)} opens at "
+                           f"{fmt_inr(after.opening_balance)}. A statement in between may be missing.")
+    elif meta.get("period_from"):
+        # Each statement bills only its own period, so the periods must join up
+        if before is not None:
+            if (start - before.period_to).days <= 1:
+                good.append(f"It follows on from your statement ending {day(before.period_to)}.")
+            else:
+                bad.append(f"Nothing is imported for {day(before.period_to + timedelta(days=1))} – {day(start - timedelta(days=1))}, "
+                           "between your last statement and this one. A statement may be missing.")
+        if after is not None:
+            if (after.period_from - end).days <= 1:
+                good.append(f"It leads into your statement from {day(after.period_from)}.")
+            else:
+                bad.append(f"Nothing is imported for {day(end + timedelta(days=1))} – {day(after.period_from - timedelta(days=1))}, "
+                           "between this statement and your next one. A statement may be missing.")
+    if not good and not bad:
+        return _check("continuity", "Continuity", "skip", "This file has no balance or statement period to compare")
+    return _check("continuity", "Continuity", "fail" if bad else "pass", " ".join(bad or good))
+
+
 def _checks(s: Session, res, account: Account, new_rows: list[dict], opening: int | None = None) -> list[dict]:
     checks = []
     rows = res.rows
@@ -244,27 +304,9 @@ def _checks(s: Session, res, account: Account, new_rows: list[dict], opening: in
     last = s.scalars(select(Transaction).where(
         Transaction.source_account_id == account.id, Transaction.statement_balance.is_not(None))
         .order_by(Transaction.date.desc(), Transaction.seq.desc(), Transaction.id.desc())).first()
-    prev_batch = None
     if last is None:
-        prev_batch = s.scalars(select(ImportBatch).where(
-            ImportBatch.account_id == account.id, ImportBatch.status == "committed",
-            ImportBatch.closing_balance.is_not(None)).order_by(ImportBatch.period_to.desc(), ImportBatch.id.desc())).first()
-    if last is None and prev_batch is not None and new_rows:
-        # No running balance (card statements): this statement should start where the last one ended
-        if opening is None:
-            checks.append(_check("continuity", "Continuity", "skip", "This file has no balance or total to compare"))
-        else:
-            ended = f"{prev_batch.period_to:%d %b %Y}" if prev_batch.period_to else f"import #{prev_batch.id}"
-            ok = opening == prev_batch.closing_balance
-            checks.append(_check("continuity", "Continuity", "pass" if ok else "fail",
-                                 f"Your last statement ({ended}) closed at {fmt_inr(prev_batch.closing_balance)}; this one opens at the same balance."
-                                 if ok else
-                                 f"Your last statement ({ended}) closed at {fmt_inr(prev_batch.closing_balance)}, but this one opens at "
-                                 f"{fmt_inr(opening)}. A statement in between may be missing."))
-    elif last is None and prev_batch is not None:
-        checks.append(_check("continuity", "Continuity", "pass", "Nothing new in this file; everything was already imported"))
-    elif last is None:
-        checks.append(_check("continuity", "Continuity", "skip", "First import for this account"))
+        # No running balance (card statements): compare with the statements around this one
+        checks.append(_statement_continuity(s, res, account, new_rows, opening))
     elif not new_rows:
         checks.append(_check("continuity", "Continuity", "pass", "Nothing new in this file; everything was already imported"))
     else:

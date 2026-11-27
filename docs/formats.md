@@ -164,7 +164,7 @@ All fields go in one JSON object.
 The import then checks:
 
 - that the money in and money out of the rows equal the statement's totals
-- for a card statement, that it opens where the previous one closed, which catches a missing statement
+- for a card statement, that it fits with the statements already imported before and after it: it opens where the previous one closed and closes where the next one opens. For cards that bill each cycle on its own, with no previous balance (like slice), it checks that the statement periods join up instead. This catches a missing statement, and you can import an older month later.
 - that the card or account number matches the account
 
 ### Lines-mode PDFs
@@ -219,7 +219,7 @@ Regex tips:
 
 - **Row-by-row balance:** usually a wrong amount style, or debit and credit swapped. It can also mean a row was missed: look at *skipped rows*.
 - **Statement total:** rows are missing (a page didn't match the pattern, or `stop_at` stopped too early), or the summary fields point at the wrong labels.
-- **Continuity:** a statement between the last import and this one hasn't been imported yet.
+- **Continuity:** a statement between this one and an imported one (before or after it) hasn't been imported yet. The check names the missing dates.
 - **Account number:** you picked the wrong account for this file.
 
 You can still import when a check fails. Fix the format and re-import instead: undo the import from *Import history*.
