@@ -155,17 +155,43 @@ class MergeIn(BaseModel):
     into_id: int
 
 
-@router.get("/payees")
-def list_payees(q: str | None = None, s: Session = Depends(get_session)):
+def _payee_rows(s: Session, query) -> list[dict]:
     counts = dict(s.execute(select(Transaction.payee_id, func.count()).group_by(Transaction.payee_id)).all())
-    query = select(Payee).options(selectinload(Payee.aliases)).order_by(Payee.name)
-    if q:
-        query = query.where(Payee.name.ilike(f"%{q}%"))
+    upis = dict(s.execute(select(Transaction.payee_id, func.count(func.distinct(func.upper(Transaction.upi))))
+                          .where(Transaction.upi.is_not(None)).group_by(Transaction.payee_id)).all())
     paths = account_paths(s)
     return [{"id": p.id, "name": p.name, "account_id": p.account_id,
              "account": short_path(paths[p.account_id]) if p.account_id else None,
-             "aliases": [{"id": a.id, "key": a.key} for a in p.aliases], "count": counts.get(p.id, 0)}
+             "aliases": [{"id": a.id, "key": a.key, "kind": a.kind, "manual": a.manual} for a in p.aliases],
+             "count": counts.get(p.id, 0), "upi_count": upis.get(p.id, 0)}
             for p in s.scalars(query)]
+
+
+@router.get("/payees")
+def list_payees(q: str | None = None, s: Session = Depends(get_session)):
+    query = select(Payee).options(selectinload(Payee.aliases)).order_by(Payee.name)
+    if q:
+        query = query.where(Payee.name.ilike(f"%{q}%"))
+    return _payee_rows(s, query)
+
+
+@router.get("/payees/{pid}")
+def get_payee(pid: int, s: Session = Depends(get_session)):
+    rows = _payee_rows(s, select(Payee).options(selectinload(Payee.aliases)).where(Payee.id == pid))
+    if not rows:
+        raise HTTPException(404, "Payee not found")
+    return rows[0]
+
+
+@router.post("/payees/{pid}/split")
+def split_payee(pid: int, s: Session = Depends(get_session)):
+    """One payee per UPI ID, for different people the bank showed under the same short name."""
+    p = s.get(Payee, pid)
+    if not p:
+        raise HTTPException(404, "Payee not found")
+    created = payees_mod.split_by_upi(s, p)
+    s.commit()
+    return {"kept": p.name, "created": [{"id": n.id, "name": n.name} for n in created]}
 
 
 @router.patch("/payees/{pid}")
@@ -173,8 +199,12 @@ def patch_payee(pid: int, body: PayeePatch, s: Session = Depends(get_session)):
     p = s.get(Payee, pid)
     if not p:
         raise HTTPException(404, "Payee not found")
-    if body.name and body.name.strip():
-        p.name = body.name.strip()
+    if body.name and body.name.strip() and body.name.strip() != p.name:
+        new = body.name.strip()
+        if s.scalars(select(Payee.id).where(Payee.name == new, Payee.id != p.id)).first():
+            raise HTTPException(400, f"Another payee is already called “{new}”. Merge them instead.")
+        payees_mod.rename_in_rules(s, p.name, new)
+        p.name = new
     if body.clear_account:
         p.account_id = None
     elif body.account_id:
@@ -213,6 +243,10 @@ def merge(body: MergeIn, s: Session = Depends(get_session)):
         dst.account_id = src.account_id
     s.flush()
     s.delete(src)
+    s.flush()
+    from .. import ledger
+    for t in s.scalars(select(Transaction).where(Transaction.payee_id == dst.id)):
+        ledger.auto_categorize(s, t)  # the merged payee's rules / default account now apply
     s.commit()
     return {"ok": True}
 

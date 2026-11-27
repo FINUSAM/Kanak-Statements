@@ -142,8 +142,10 @@ def test_person_alias_moves_past_upi_rows(client):
     rows = [(date(2026, 8, 1), " WDL TFR   UPI/DR/100000000001/MOHAMMED/BARB/ameenabc/Paym", -10000),
             (date(2026, 8, 2), " WDL TFR   UPI/DR/100000000002/MOHAMMED/SBIN/jafarxyz/Paym", -20000)]
     run_import(client, sbi_like(rows, OPENING), sbi)
-    # Same truncated name, so one payee for now
-    assert len({t["payee_id"] for t in client.get("/api/transactions").json()["items"]}) == 1
+    # Same truncated name but different UPI IDs: two payees, so rules can tell them apart
+    items = {t["upi"]: t for t in client.get("/api/transactions").json()["items"]}
+    assert items["ameenabc"]["payee_id"] != items["jafarxyz"]["payee_id"]
+    assert {items["ameenabc"]["payee"], items["jafarxyz"]["payee"]} == {"Mohammed", "Mohammed (jafarxyz)"}
     ameen = client.post("/api/people", json={"name": "Ameen"}).json()["id"]
     assert client.post(f"/api/people/{ameen}/aliases", json={"text": "ameenabc"}).status_code == 200
     items = {t["upi"]: t for t in client.get("/api/transactions").json()["items"]}
@@ -286,4 +288,105 @@ def test_old_database_gets_new_columns(tmp_path):
     assert "file_password" in {c["name"] for c in inspect(eng).get_columns("accounts")}
     with eng.connect() as c:
         assert c.execute(text("SELECT name FROM accounts")).scalar() == "kept"
+    eng.dispose()
+
+
+SAME_NAME = [
+    (date(2026, 8, 1), " WDL TFR   UPI/DR/100000000011/MUHAMMED/KSBK/muhammedfi/Paid", -3200),
+    (date(2026, 8, 2), " DEP TFR   UPI/CR/100000000012/Muhammed/NESF/bilaal8@sl/UPI", 35500),
+    (date(2026, 8, 3), " DEP TFR   UPI/CR/100000000013/Muhammed/NESF/bilaal8@sl/UPI", 30000),
+    (date(2026, 8, 4), " WDL TFR   UPI/DR/100000000014/MUHAMMED/SIBL/muhammedni/hyqe", -584700),
+]
+
+
+def test_same_short_name_different_upi_are_different_payees(client):
+    sbi = new_account(client, "Assets › Bank accounts", "SBI")
+    run_import(client, sbi_like(SAME_NAME, OPENING), sbi)
+    items = client.get("/api/transactions").json()["items"]
+    by_upi = {}
+    for t in items:
+        by_upi.setdefault(t["upi"], set()).add(t["payee"])
+    assert all(len(v) == 1 for v in by_upi.values())          # one payee per UPI ID...
+    assert len({next(iter(v)) for v in by_upi.values()}) == 3  # ...and three different payees
+    assert by_upi["bilaal8@sl"] == {"Muhammed (bilaal8@sl)"} or by_upi["bilaal8@sl"] == {"Muhammed"}
+
+    # a rule made from one of them only catches that person
+    nisham = next(t for t in items if t["upi"] == "muhammedni")
+    misc = acct_id(client, "Expenses › Misc")
+    r = client.put(f"/api/transactions/{nisham['id']}/lines",
+                   json={"lines": [{"account_id": misc, "amount": 584700}], "create_rule": True})
+    assert r.status_code == 200
+    client.post("/api/rules/apply")
+    after = {t["upi"]: t for t in client.get("/api/transactions").json()["items"]}
+    assert after["muhammedfi"]["status"] == "uncategorized"
+
+    # renaming the payee keeps its rule working
+    pid = nisham["payee_id"]
+    assert client.patch(f"/api/payees/{pid}", json={"name": "Muhammed Nisham"}).status_code == 200
+    rule = next(x for x in client.get("/api/rules").json() if x["conditions"][0].get("value") == "Muhammed Nisham")
+    assert rule["name"] == "Muhammed Nisham"
+    run_import(client, sbi_like([(date(2026, 8, 9), " WDL TFR   UPI/DR/100000000015/MUHAMMED/SIBL/muhammedni/hyqe", -1000)],
+                                OPENING - 3200 + 35500 + 30000 - 584700), sbi)
+    new_row = next(t for t in client.get("/api/transactions").json()["items"] if t["date"] == "2026-08-09")
+    assert new_row["payee"] == "Muhammed Nisham" and new_row["rule"] == "Muhammed Nisham"
+
+
+def test_split_payee_merged_by_an_older_version(client):
+    from sqlalchemy import select, update
+
+    from kanak import db
+    from kanak.models import Payee, PayeeAlias, Transaction
+
+    sbi = new_account(client, "Assets › Bank accounts", "SBI")
+    run_import(client, sbi_like(SAME_NAME, OPENING), sbi)
+    with db.SessionLocal() as s:  # recreate what older versions did: everyone under one "Muhammed"
+        first = s.scalars(select(Payee).order_by(Payee.id)).first()
+        s.execute(update(Transaction).where(Transaction.upi.is_not(None)).values(payee_id=first.id))
+        s.execute(update(PayeeAlias).values(payee_id=first.id))
+        for p in s.scalars(select(Payee).where(Payee.id != first.id)):
+            s.delete(p)
+        s.commit()
+        pid = first.id
+    payee = client.get(f"/api/payees/{pid}").json()
+    assert payee["upi_count"] == 3 and payee["count"] == 4
+    r = client.post(f"/api/payees/{pid}/split").json()
+    assert len(r["created"]) == 2
+    items = client.get("/api/transactions").json()["items"]
+    assert len({t["payee_id"] for t in items}) == 3
+    assert {t["payee_id"] for t in items if t["upi"] == "bilaal8@sl"} == {pid}  # biggest group keeps the payee
+    assert client.post(f"/api/payees/{pid}/split").json()["created"] == []      # nothing left to split
+    # new imports for those UPI IDs go to the split payees
+    nisham_pid = next(t["payee_id"] for t in items if t["upi"] == "muhammedni")
+    run_import(client, sbi_like([(date(2026, 8, 9), " WDL TFR   UPI/DR/100000000016/MUHAMMED/SIBL/muhammedni/hyqe", -1000)],
+                                OPENING - 3200 + 35500 + 30000 - 584700), sbi)
+    new_row = next(t for t in client.get("/api/transactions").json()["items"] if t["date"] == "2026-08-09")
+    assert new_row["payee_id"] == nisham_pid
+
+
+def test_rename_payee_to_existing_name_is_refused(client):
+    sbi = new_account(client, "Assets › Bank accounts", "SBI")
+    run_import(client, sbi_like(SAME_NAME, OPENING), sbi)
+    ids = sorted({t["payee_id"] for t in client.get("/api/transactions").json()["items"]})
+    taken = client.get(f"/api/payees/{ids[0]}").json()["name"]
+    r = client.patch(f"/api/payees/{ids[1]}", json={"name": taken})
+    assert r.status_code == 400 and "Merge" in r.json()["detail"]
+
+
+def test_old_alias_table_is_backfilled(tmp_path):
+    from sqlalchemy import text
+
+    from kanak import db
+
+    eng = db.make_engine(f"sqlite:///{(tmp_path / 'old2.db').as_posix()}")
+    with eng.begin() as c:
+        c.execute(text("CREATE TABLE payees (id INTEGER PRIMARY KEY, name TEXT, account_id INTEGER)"))
+        c.execute(text("CREATE TABLE transactions (id INTEGER PRIMARY KEY, upi TEXT)"))
+        c.execute(text("CREATE TABLE payee_aliases (id INTEGER PRIMARY KEY, payee_id INTEGER, key TEXT)"))
+        c.execute(text("INSERT INTO payees VALUES (1, 'Muhammed', NULL), (2, 'Rahul', 7)"))
+        c.execute(text("INSERT INTO transactions VALUES (1, 'muhammedfi'), (2, NULL)"))
+        c.execute(text("INSERT INTO payee_aliases VALUES (1, 1, 'MUHAMMED'), (2, 1, 'MUHAMMEDFI'), (3, 2, 'RAHUL K')"))
+    db.add_missing_columns(eng)
+    with eng.connect() as c:
+        rows = {r[0]: (r[1], bool(r[2])) for r in c.execute(text("SELECT key, kind, manual FROM payee_aliases"))}
+    assert rows == {"MUHAMMED": ("name", False), "MUHAMMEDFI": ("upi", False), "RAHUL K": ("name", True)}
     eng.dispose()

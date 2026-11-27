@@ -13,17 +13,28 @@ class Base(DeclarativeBase):
     pass
 
 
-# (table, column, SQL type) added after the first release; create_all() won't add them to old tables
-ADDED_COLUMNS = [("accounts", "file_password", "TEXT")]
+# (table, column, SQL type, backfill SQL) added after the first release;
+# create_all() won't add columns to tables that already exist.
+ADDED_COLUMNS = [
+    ("accounts", "file_password", "TEXT", None),
+    ("payee_aliases", "kind", "VARCHAR(8) NOT NULL DEFAULT 'name'",
+     "UPDATE payee_aliases SET kind = 'upi' WHERE key IN "
+     "(SELECT DISTINCT UPPER(upi) FROM transactions WHERE upi IS NOT NULL)"),
+    # aliases on payees linked to an account (people, defaults) were set up by the user
+    ("payee_aliases", "manual", "BOOLEAN NOT NULL DEFAULT 0",
+     "UPDATE payee_aliases SET manual = 1 WHERE payee_id IN (SELECT id FROM payees WHERE account_id IS NOT NULL)"),
+]
 
 
 def add_missing_columns(eng) -> None:
     from sqlalchemy import inspect, text
     insp = inspect(eng)
     with eng.begin() as conn:
-        for table, col, typ in ADDED_COLUMNS:
+        for table, col, typ, backfill in ADDED_COLUMNS:
             if insp.has_table(table) and col not in {c["name"] for c in insp.get_columns(table)}:
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {typ}"))
+                if backfill:
+                    conn.execute(text(backfill))
 
 
 def make_engine(url: str = DATABASE_URL):

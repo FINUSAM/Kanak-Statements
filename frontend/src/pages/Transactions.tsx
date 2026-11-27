@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { del, get, notifyChanged, post, Txn } from "../api";
+import { del, get, notifyChanged, patch, post, Txn } from "../api";
 import { AccountSelect, Drawer, ErrorBox, StatusPill, useAsync } from "../components/common";
 import { ManualEntry, SplitEditor } from "../components/LinesEditor";
 import { amountClass, fdate, inr, monthOptions } from "../format";
@@ -116,6 +116,44 @@ export default function Transactions() {
   );
 }
 
+/** The row's payee: rename it, or split it when one short bank name covers several UPI IDs. */
+function PayeeBox({ payeeId, upi, onChanged }: { payeeId: number; upi: string | null; onChanged: () => void }) {
+  const { data: p } = useAsync(() => get(`/payees/${payeeId}`), [payeeId]);
+  const [name, setName] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  async function act(fn: () => Promise<unknown>) {
+    setError(null);
+    try { await fn(); notifyChanged(); onChanged(); } catch (e: any) { setError(e.message); }
+  }
+  if (!p) return null;
+  return (
+    <div style={{ marginBottom: 12 }}>
+      {name === null ? (
+        <div className="row small">
+          <span className="mut">Payee</span> <b>{p.name}</b>
+          <span className="mut">· {p.count} transaction{p.count === 1 ? "" : "s"}</span>
+          <button className="btn sm" onClick={() => setName(p.name)}>Rename</button>
+        </div>
+      ) : (
+        <div className="row">
+          <input autoFocus value={name} onChange={(e) => setName(e.target.value)} style={{ flex: 1 }} placeholder="e.g. Muhammed Nisham"
+            onKeyDown={(e) => { if (e.key === "Enter" && name.trim()) act(() => patch(`/payees/${payeeId}`, { name })); if (e.key === "Escape") { e.preventDefault(); setName(null); } }} />
+          <button className="btn sm pri" disabled={!name.trim()} onClick={() => act(() => patch(`/payees/${payeeId}`, { name }))}>Save</button>
+          <button className="btn sm" onClick={() => setName(null)}>Cancel</button>
+        </div>
+      )}
+      {p.upi_count > 1 && (
+        <div className="banner" style={{ marginTop: 8 }}>
+          <div><b>“{p.name}” covers {p.upi_count} different UPI IDs.</b> Banks cut names short, so these may be different people.
+            Split them so each UPI ID{upi ? <> (this one is <span className="mono">{upi}</span>)</> : null} gets its own payee and its own rules.</div>
+          <button className="btn sm" style={{ marginTop: 6 }} onClick={() => act(() => post(`/payees/${payeeId}/split`))}>Split into one payee per UPI ID</button>
+        </div>
+      )}
+      <ErrorBox error={error} />
+    </div>
+  );
+}
+
 function TxnDrawer({ txn, onClose, onChanged }: { txn: Txn; onClose: () => void; onChanged: () => void }) {
   const [error, setError] = useState<string | null>(null);
   async function act(fn: () => Promise<unknown>) {
@@ -126,6 +164,7 @@ function TxnDrawer({ txn, onClose, onChanged }: { txn: Txn; onClose: () => void;
       <h3>{txn.payee ?? txn.description}</h3>
       <div className="small mut">{fdate(txn.date, true)} · {txn.account ?? "manual entry"}{txn.batch_id ? ` · import #${txn.batch_id}` : ""}</div>
       <div style={{ fontSize: 24, fontWeight: 650, margin: "10px 0" }} className={txn.is_manual ? "" : amountClass(txn.amount)}>{txn.is_manual ? inr(txn.amount) : inr(txn.amount, { sign: true })}</div>
+      {txn.payee_id && !txn.is_manual && <PayeeBox payeeId={txn.payee_id} upi={txn.upi} onChanged={onChanged} />}
       {!txn.is_manual && (
         <div className="info" style={{ marginBottom: 12 }}>
           <div className="mono" style={{ whiteSpace: "pre-wrap", color: "var(--ink)" }}>{txn.raw_description}</div>

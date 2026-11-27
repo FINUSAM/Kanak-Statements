@@ -234,7 +234,8 @@ function Payees() {
           <thead><tr><th>Payee</th><th>Aliases (raw names / UPI IDs)</th><th>Default account</th><th className="num">Transactions</th><th /></tr></thead>
           <tbody>
             {(data ?? []).slice(0, 300).map((p: any) => (
-              <tr key={p.id}><td>{p.name}</td><td className="mono small">{p.aliases.map((a: any) => a.key.toLowerCase()).join(" · ")}</td>
+              <tr key={p.id}><td>{p.name}{p.upi_count > 1 && <div><span className="pill y" title="Banks cut names short; these may be different people">{p.upi_count} UPI IDs · may be different people</span></div>}</td>
+                <td className="mono small">{p.aliases.map((a: any) => a.key.toLowerCase()).join(" · ")}</td>
                 <td>{p.account ?? <span className="mut">—</span>}</td><td className="num">{p.count}</td>
                 <td><button className="btn sm" onClick={() => setSel(p)}>Edit</button></td></tr>
             ))}
@@ -264,6 +265,11 @@ function PayeeEditor({ payee, all, onClose, onSaved }: { payee: any; all: any[];
       <div className="f"><label>Add alias (raw bank name or UPI ID)</label>
         <div className="row"><input value={alias} onChange={(e) => setAlias(e.target.value)} style={{ flex: 1 }} />
           <button className="btn" disabled={!alias.trim()} onClick={() => run(() => post(`/payees/${payee.id}/aliases`, { text: alias }))}>Add</button></div></div>
+      {payee.upi_count > 1 && (
+        <div className="f"><label>Different people under one short name?</label>
+          <div className="row"><span className="small mut" style={{ flex: 1 }}>{payee.upi_count} UPI IDs use this payee. Give each its own payee (the busiest one keeps this name).</span>
+            <button className="btn" onClick={() => run(() => post(`/payees/${payee.id}/split`))}>Split by UPI ID</button></div></div>
+      )}
       <div className="f"><label>Merge into another payee</label>
         <div className="row"><select value={mergeInto ?? ""} onChange={(e) => setMergeInto(Number(e.target.value) || null)} style={{ flex: 1 }}>
           <option value="">Choose…</option>{all.filter((p) => p.id !== payee.id).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>

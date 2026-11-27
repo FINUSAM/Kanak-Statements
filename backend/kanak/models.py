@@ -100,6 +100,8 @@ class PayeeAlias(Base):
     user_id: Mapped[int] = mapped_column(Integer, default=DEFAULT_USER, index=True)
     payee_id: Mapped[int] = mapped_column(ForeignKey("payees.id", ondelete="CASCADE"))
     key: Mapped[str] = mapped_column(String(160))  # normalised raw name or UPI ID
+    kind: Mapped[str] = mapped_column(String(8), default="name")  # "name" | "upi"
+    manual: Mapped[bool] = mapped_column(Boolean, default=False)  # added by the user, not by an import
     payee: Mapped[Payee] = relationship(back_populates="aliases")
 
 
