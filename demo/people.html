@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kanak · People</title>
+<style>
+:root{--bg:#f5f6f8;--panel:#fff;--ink:#1c2230;--muted:#6b7385;--line:#e4e7ec;--soft:#f0f2f5;--brand:#c8902a;--brand-ink:#7a5410;--brand-soft:#fbf2df;--green:#15803d;--green-soft:#e7f6ec;--red:#c0392b;--red-soft:#fdecea;--blue:#2457c5;--blue-soft:#e8eefb;--side:#141925}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+a{color:var(--blue)}
+.app{display:flex;min-height:100vh}
+.side{width:216px;flex-shrink:0;background:var(--side);color:#c3cad6;padding:18px 12px;position:sticky;top:0;height:100vh}
+.logo{font-size:20px;font-weight:700;color:#fff;padding:2px 10px 18px;letter-spacing:.5px}
+.logo b{color:var(--brand)}
+.side a{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:7px;color:inherit;text-decoration:none;margin-bottom:2px}
+.side a:hover{background:#1f2633}
+.side a.on{background:var(--brand);color:#231600;font-weight:600}
+.side .cnt{margin-left:auto;background:#2b3343;color:#fff;border-radius:10px;font-size:11px;padding:0 7px}
+.side a.on .cnt{background:#00000022;color:#231600}
+main{flex:1;min-width:0;padding:22px 30px 40px}
+.demo{background:var(--brand-soft);color:var(--brand-ink);border:1px dashed var(--brand);border-radius:8px;padding:6px 12px;font-size:12px;margin-bottom:18px}
+.head{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.head h1{font-size:22px;margin:0}
+.head p{margin:2px 0 0;color:var(--muted)}
+.head .act{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.card h2{font-size:15px;margin:0 0 12px}
+.grid{display:grid;gap:16px}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;color:var(--ink);padding:7px 12px;border-radius:7px;font:inherit;cursor:pointer;text-decoration:none}
+.btn:hover{background:var(--soft)}
+.btn.pri{background:var(--ink);border-color:var(--ink);color:#fff}
+.btn.sm{padding:3px 8px;font-size:12px}
+table{width:100%;border-collapse:collapse}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:600}
+tr:last-child td{border-bottom:0}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pos{color:var(--green)}.neg{color:var(--red)}.mut{color:var(--muted)}
+.pill{display:inline-block;padding:1px 8px;border-radius:20px;font-size:12px;background:var(--soft);color:var(--muted);white-space:nowrap}
+.pill.g{background:var(--green-soft);color:var(--green)}.pill.r{background:var(--red-soft);color:var(--red)}.pill.b{background:var(--blue-soft);color:var(--blue)}.pill.y{background:var(--brand-soft);color:var(--brand-ink)}
+select,input{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink)}
+.small{font-size:12px}
+.scroll{overflow-x:auto}
+@media (max-width:860px){.app{flex-direction:column}.side{width:auto;height:auto;position:static;display:flex;overflow-x:auto;padding:10px;gap:4px}.logo{padding:6px 10px}.side a{white-space:nowrap}main{padding:16px}}
+
+/* page */
+.tiles{grid-template-columns:repeat(auto-fit,minmax(180px,1fr));margin-bottom:16px}
+.tile .v{font-size:24px;font-weight:650}
+.tile .l{font-size:12px;color:var(--muted)}
+.layout{grid-template-columns:300px 1fr;align-items:start}
+@media (max-width:1000px){.layout{grid-template-columns:1fr}}
+.person{display:flex;align-items:center;gap:10px;padding:10px;border-radius:8px;cursor:pointer;border:1px solid transparent}
+.person:hover{background:var(--soft)}
+.person.on{border-color:var(--ink);background:#fff}
+.av{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-weight:700;color:#fff;flex-shrink:0}
+.person .n{flex:1}
+.person .b{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.person .b div{font-weight:400;font-size:11px}
+.big{font-size:30px;font-weight:700}
+.alias{display:inline-flex;gap:6px;align-items:center;font-family:Consolas,monospace;font-size:12px;background:var(--soft);border-radius:6px;padding:2px 8px;margin:0 6px 6px 0}
+</style>
+</head>
+<body>
+<div class="app">
+<nav class="side">
+  <div class="logo">Kan<b>ak</b></div>
+  <a href="index.html">Dashboard</a>
+  <a href="transactions.html">Transactions <span class="cnt">37</span></a>
+  <a href="import.html">Import</a>
+  <a href="accounts.html">Accounts</a>
+  <a href="people.html" class="on">People</a>
+  <a href="rules.html">Rules</a>
+  <a href="formats.html">Bank formats</a>
+</nav>
+<main>
+  <div class="demo">Demo · hardcoded data, nothing is saved · click a person</div>
+  <div class="head">
+    <div><h1>People</h1><p>One account per person. The balance can go either way.</p></div>
+    <div class="act"><button class="btn">+ Add person</button></div>
+  </div>
+
+  <div class="grid tiles">
+    <div class="card tile"><div class="v pos">₹6,500</div><div class="l">owed to you · 3 people</div></div>
+    <div class="card tile"><div class="v neg">₹2,500</div><div class="l">you owe · 1 person</div></div>
+    <div class="card tile"><div class="v">₹4,000</div><div class="l">net in your favour</div></div>
+  </div>
+
+  <div class="grid layout">
+    <div class="card" style="padding:8px" id="list"></div>
+    <div class="card" id="detail"></div>
+  </div>
+</main>
+</div>
+<script>
+const P = {
+  Amma:{c:'#8b5cf6',alias:[],h:[['14 Oct','Lent for medical bills','HDFC Savings',5000]]},
+  Rahul:{c:'#2563eb',alias:['RAHUL KUMAR','rahul.k@okaxis'],h:[
+    ['02 Nov','Truffles dinner · you paid ₹1,200, his share','ICICI card',400],
+    ['09 Nov','Movie (PVR) · he paid ₹900, your share','manual',-300],
+    ['11 Nov','Lent cash','Cash in hand',1500],
+    ['12 Nov','He sent UPI','HDFC Savings',-500]]},
+  Priya:{c:'#db2777',alias:['priya.s@ybl'],h:[['02 Nov','Truffles dinner · you paid ₹1,200, her share','ICICI card',400]]},
+  'Arjun (flatmate)':{c:'#059669',alias:['ARJUN M','arjun.m@oksbi'],h:[
+    ['03 Nov','Rent Nov · his 50% (rule split)','HDFC Savings',15000],
+    ['04 Nov','He sent UPI for rent','HDFC Savings',-15000],
+    ['15 Nov','Groceries & electricity · he paid ₹5,000, your share','manual',-2500]]}
+};
+const inr = n => (n<0?'−':'')+'₹'+Math.abs(n).toLocaleString('en-IN');
+const bal = p => P[p].h.reduce((s,x)=>s+x[3],0);
+const status = b => b>0?`<span class="pos">owes you</span>`:b<0?`<span class="neg">you owe</span>`:`<span class="mut">settled</span>`;
+function list(sel){
+  document.getElementById('list').innerHTML = Object.keys(P).map(p=>{const b=bal(p);return `
+    <div class="person ${p===sel?'on':''}" onclick="show('${p}')">
+      <div class="av" style="background:${P[p].c}">${p[0]}</div>
+      <div class="n">${p}<div class="small mut">${P[p].h.length} entries</div></div>
+      <div class="b ${b>0?'pos':b<0?'neg':''}">${inr(Math.abs(b))}<div>${status(b)}</div></div>
+    </div>`}).join('');
+}
+function show(p){
+  list(p);
+  const b=bal(p); let run=0;
+  const rows = P[p].h.map(x=>{run+=x[3];return `<tr><td>${x[0]}</td><td>${x[1]}</td><td class="small mut">${x[2]}</td>
+    <td class="num ${x[3]>0?'pos':'neg'}">${x[3]>0?'+':''}${inr(x[3])}</td><td class="num"><b>${inr(run)}</b></td></tr>`}).join('');
+  document.getElementById('detail').innerHTML = `
+    <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+      <div class="av" style="background:${P[p].c};width:48px;height:48px;font-size:20px">${p[0]}</div>
+      <div><h2 style="margin:0">${p}</h2><div class="small mut">Assets › People</div></div>
+      <div style="margin-left:auto;text-align:right"><div class="big ${b>0?'pos':b<0?'neg':''}">${inr(Math.abs(b))}</div><div>${status(b)}</div></div>
+    </div>
+    <div style="display:flex;gap:8px;margin:14px 0;flex-wrap:wrap">
+      <button class="btn pri">Record settlement</button><button class="btn">Add shared expense</button><button class="btn">Lend / borrow</button>
+    </div>
+    <div class="scroll"><table>
+      <tr><th>Date</th><th>What</th><th>Via</th><th class="num">Change</th><th class="num">Balance</th></tr>${rows}
+    </table></div>
+    <p class="small mut"><span class="pos">+</span> means they owe you more (you paid for them, or lent). <span class="neg">−</span> means they paid you back, or paid for you.</p>
+    <h2 style="margin-top:18px">Matching aliases</h2>
+    <p class="small mut" style="margin-top:-6px">Bank lines with these names or UPI IDs go to ${p} automatically.</p>
+    ${P[p].alias.map(a=>`<span class="alias">${a} <a href="#">×</a></span>`).join('') || '<span class="small mut">None yet. </span>'}
+    <button class="btn sm">+ Add alias</button>`;
+}
+show('Rahul');
+</script>
+</body>
+</html>

@@ -1,0 +1,293 @@
+from collections import Counter
+from datetime import date
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session, selectinload
+
+from .. import ledger, transfers
+from .. import rules as rules_mod
+from ..db import get_session
+from ..models import Line, Payee, Rule, Transaction
+from ..seed import system_account
+from . import LineIn, account_paths, parse_month, short_path
+
+router = APIRouter(tags=["transactions"])
+
+
+def txn_out(t: Transaction, paths: dict, rule_names: dict) -> dict:
+    counters = [l for l in t.lines if not l.is_source]
+    manual_total = sum(l.amount for l in t.lines if l.amount > 0) if not t.source_account_id else None
+    return {
+        "id": t.id, "date": t.date.isoformat(), "account_id": t.source_account_id,
+        "account": short_path(paths[t.source_account_id]) if t.source_account_id else None,
+        "payee_id": t.payee_id, "payee": t.payee.name if t.payee else None,
+        "description": t.description, "raw_description": t.raw_description, "type_code": t.type_code,
+        "ref": t.ref, "upi": t.upi,
+        "amount": t.source_amount if t.source_account_id else manual_total,
+        "is_manual": t.source_account_id is None,
+        "statement_balance": t.statement_balance,
+        "status": t.status, "categorized_by": t.categorized_by,
+        "rule": rule_names.get(t.rule_id) if t.rule_id else None,
+        "linked_to_id": t.linked_to_id, "batch_id": t.batch_id, "notes": t.notes,
+        "lines": [{"id": l.id, "account_id": l.account_id, "account": short_path(paths[l.account_id]),
+                   "amount": l.amount, "memo": l.memo, "is_source": l.is_source} for l in t.lines],
+        "counter_count": len(counters),
+    }
+
+
+def _rule_names(s: Session) -> dict:
+    return {r.id: r.name for r in s.scalars(select(Rule))}
+
+
+@router.get("/transactions")
+def list_txns(account_id: int | None = None, month: str | None = None, status: str | None = None,
+              q: str | None = None, payee_id: int | None = None, category_id: int | None = None,
+              batch_id: int | None = None, limit: int = 100, offset: int = 0, s: Session = Depends(get_session)):
+    query = select(Transaction).options(selectinload(Transaction.lines), selectinload(Transaction.payee))
+    if batch_id:
+        query = query.where(Transaction.batch_id == batch_id)
+    if account_id:
+        sub = select(Line.transaction_id).where(Line.account_id == account_id)
+        query = query.where(or_(Transaction.source_account_id == account_id, Transaction.id.in_(sub)))
+    if category_id:
+        query = query.where(Transaction.id.in_(select(Line.transaction_id).where(Line.account_id == category_id, Line.is_source.is_(False))))
+    rng = parse_month(month)
+    if rng:
+        query = query.where(Transaction.date >= rng[0], Transaction.date <= rng[1])
+    if status == "review":
+        query = query.where(Transaction.status.in_(("uncategorized", "transfer_pending")))
+    elif status == "split":
+        sub = (select(Line.transaction_id).where(Line.is_source.is_(False)).group_by(Line.transaction_id)
+               .having(func.count() > 1))
+        query = query.where(Transaction.id.in_(sub))
+    elif status:
+        query = query.where(Transaction.status == status)
+    else:
+        query = query.where(Transaction.status != "linked")
+    if payee_id:
+        query = query.where(Transaction.payee_id == payee_id)
+    if q:
+        like = f"%{q.strip()}%"
+        payee_ids = select(Payee.id).where(Payee.name.ilike(like))
+        cond = [Transaction.description.ilike(like), Transaction.raw_description.ilike(like), Transaction.payee_id.in_(payee_ids)]
+        digits = q.replace(",", "").strip()
+        try:
+            cond.append(func.abs(Transaction.source_amount) == int(round(float(digits) * 100)))
+        except ValueError:
+            pass
+        query = query.where(or_(*cond))
+    total = s.scalar(select(func.count()).select_from(query.subquery()))
+    rows = s.scalars(query.order_by(Transaction.date.desc(), Transaction.seq.desc(), Transaction.id.desc())
+                     .limit(min(limit, 500)).offset(offset))
+    paths, names = account_paths(s), _rule_names(s)
+    return {"total": total, "items": [txn_out(t, paths, names) for t in rows]}
+
+
+@router.get("/transactions/{tid}")
+def get_txn(tid: int, s: Session = Depends(get_session)):
+    t = s.get(Transaction, tid)
+    if not t:
+        raise HTTPException(404, "Transaction not found")
+    return txn_out(t, account_paths(s), _rule_names(s))
+
+
+class LinesIn(BaseModel):
+    lines: list[LineIn]
+    create_rule: bool = False
+
+
+def _rule_from(s: Session, t: Transaction, counters: list[tuple[int, int]]) -> Rule | None:
+    if not t.payee or not t.source_account_id:
+        return None
+    total = sum(a for _, a in counters) or 1
+    if len(counters) == 1:
+        action = {"type": "category", "account_id": counters[0][0]}
+    else:
+        action = {"type": "split", "lines": [{"account_id": a, "percent": round(100 * amt / total, 4)} for a, amt in counters]}
+    r = Rule(name=f"{t.payee.name}", priority=(s.scalar(select(func.max(Rule.priority))) or 0) + 10, match="all",
+             conditions=[{"field": "payee", "op": "equals", "value": t.payee.name}], action=action)
+    s.add(r)
+    return r
+
+
+@router.put("/transactions/{tid}/lines")
+def set_lines(tid: int, body: LinesIn, s: Session = Depends(get_session)):
+    t = s.get(Transaction, tid)
+    if not t:
+        raise HTTPException(404, "Transaction not found")
+    if t.status == "linked":
+        raise HTTPException(400, "This row is linked to a transfer; unlink it first")
+    counters = [(l.account_id, l.amount) for l in body.lines if l.amount != 0]
+    ledger.set_lines(s, t, counters, by="manual", memos=[l.memo for l in body.lines if l.amount != 0])
+    if body.create_rule:
+        _rule_from(s, t, counters)
+    s.commit()
+    return txn_out(t, account_paths(s), _rule_names(s))
+
+
+@router.post("/transactions/{tid}/reset")
+def reset(tid: int, s: Session = Depends(get_session)):
+    """Forget the manual category and let rules decide again."""
+    t = s.get(Transaction, tid)
+    if not t or not t.source_account_id:
+        raise HTTPException(404, "Statement transaction not found")
+    t.categorized_by = None
+    ledger.auto_categorize(s, t)
+    s.commit()
+    return txn_out(t, account_paths(s), _rule_names(s))
+
+
+class ManualIn(BaseModel):
+    date: date
+    description: str
+    lines: list[LineIn]
+    notes: str | None = None
+
+
+@router.post("/transactions")
+def create_manual(body: ManualIn, s: Session = Depends(get_session)):
+    if len(body.lines) < 2:
+        raise HTTPException(400, "A manual entry needs at least two lines (where it came from, and what it was for)")
+    t = Transaction(date=body.date, description=body.description.strip(), raw_description="manual entry",
+                    status="categorized", categorized_by="manual", notes=body.notes)
+    s.add(t)
+    s.flush()
+    ledger.set_lines(s, t, [(l.account_id, l.amount) for l in body.lines], by="manual", status="categorized",
+                     memos=[l.memo for l in body.lines])
+    s.commit()
+    return txn_out(t, account_paths(s), _rule_names(s))
+
+
+@router.put("/transactions/{tid}")
+def update_manual(tid: int, body: ManualIn, s: Session = Depends(get_session)):
+    t = s.get(Transaction, tid)
+    if not t or t.source_account_id:
+        raise HTTPException(400, "Only manual entries can be edited this way")
+    t.date, t.description, t.notes = body.date, body.description.strip(), body.notes
+    ledger.set_lines(s, t, [(l.account_id, l.amount) for l in body.lines], by="manual", status="categorized",
+                     memos=[l.memo for l in body.lines])
+    s.commit()
+    return txn_out(t, account_paths(s), _rule_names(s))
+
+
+@router.delete("/transactions/{tid}")
+def delete_manual(tid: int, s: Session = Depends(get_session)):
+    t = s.get(Transaction, tid)
+    if not t:
+        raise HTTPException(404, "Transaction not found")
+    if t.source_account_id:
+        raise HTTPException(400, "Statement rows can't be deleted one by one; undo the import instead")
+    s.delete(t)
+    s.commit()
+    return {"ok": True}
+
+
+class BulkIn(BaseModel):
+    ids: list[int]
+    account_id: int
+    remember: bool = False
+
+
+@router.post("/transactions/categorize")
+def bulk_categorize(body: BulkIn, s: Session = Depends(get_session)):
+    done, payees_seen = 0, set()
+    for t in s.scalars(select(Transaction).where(Transaction.id.in_(body.ids))):
+        if t.status == "linked" or not t.source_account_id or t.source_account_id == body.account_id:
+            continue
+        ledger.set_lines(s, t, [(body.account_id, -t.source_amount)], by="manual")
+        done += 1
+        if body.remember and t.payee_id and t.payee_id not in payees_seen:
+            payees_seen.add(t.payee_id)
+            _rule_from(s, t, [(body.account_id, -t.source_amount)])
+    s.commit()
+    return {"updated": done, "rules_created": len(payees_seen)}
+
+
+@router.get("/review/groups")
+def review_groups(s: Session = Depends(get_session)):
+    """Uncategorized rows grouped by payee, biggest groups first, with a suggestion from history."""
+    rows = list(s.scalars(select(Transaction).options(selectinload(Transaction.payee))
+                          .where(Transaction.status.in_(("uncategorized", "transfer_pending")))))
+    groups: dict = {}
+    for t in rows:
+        key = t.payee_id or f"t{t.id}"
+        g = groups.setdefault(key, {"payee_id": t.payee_id, "payee": t.payee.name if t.payee else t.description[:40],
+                                    "ids": [], "total": 0, "count": 0, "transfer_pending": False, "examples": []})
+        g["ids"].append(t.id)
+        g["total"] += t.source_amount
+        g["count"] += 1
+        g["transfer_pending"] |= t.status == "transfer_pending"
+        if len(g["examples"]) < 2:
+            g["examples"].append(t.description)
+    paths = account_paths(s)
+    uncat = system_account(s, "Uncategorized").id
+    payee_ids = [g["payee_id"] for g in groups.values() if g["payee_id"]]
+    history: dict[int, Counter] = {}
+    if payee_ids:
+        q = (select(Transaction.payee_id, Line.account_id).join(Line, Line.transaction_id == Transaction.id)
+             .where(Transaction.payee_id.in_(payee_ids), Line.is_source.is_(False), Line.account_id != uncat,
+                    Transaction.status.in_(("categorized", "transfer"))))
+        for pid, acc in s.execute(q):
+            history.setdefault(pid, Counter())[acc] += 1
+    out = []
+    for g in groups.values():
+        h = history.get(g["payee_id"])
+        if h:
+            acc, n = h.most_common(1)[0]
+            g["suggestion"] = {"account_id": acc, "account": short_path(paths[acc]), "times": n, "of": sum(h.values())}
+        else:
+            g["suggestion"] = None
+        out.append(g)
+    out.sort(key=lambda g: (-g["count"], -abs(g["total"])))
+    return out
+
+
+@router.post("/transactions/{tid}/unlink")
+def unlink(tid: int, s: Session = Depends(get_session)):
+    t = s.get(Transaction, tid)
+    if not t:
+        raise HTTPException(404, "Transaction not found")
+    transfers.unlink(s, t)
+    return {"ok": True}
+
+
+@router.post("/rules/apply")
+def reapply_rules(s: Session = Depends(get_session)):
+    """Re-run rules over everything that wasn't categorized by hand."""
+    active = rules_mod.active_rules(s)
+    for r in active:
+        r.hit_count = 0
+    counts: Counter = Counter()
+    q = select(Transaction).where(Transaction.source_account_id.is_not(None), Transaction.status != "linked",
+                                  or_(Transaction.categorized_by.is_(None), Transaction.categorized_by != "manual"))
+    for t in s.scalars(q):
+        counts[ledger.auto_categorize(s, t, active)] += 1
+    s.commit()
+    return dict(counts)
+
+
+# ----- transfers -----
+
+class PairIn(BaseModel):
+    a_id: int
+    b_id: int
+
+
+@router.get("/transfers/suggestions")
+def transfer_suggestions(s: Session = Depends(get_session)):
+    return transfers.suggestions(s)
+
+
+@router.post("/transfers/confirm")
+def transfer_confirm(body: PairIn, s: Session = Depends(get_session)):
+    keep = transfers.confirm(s, body.a_id, body.b_id)
+    return {"kept_id": keep.id}
+
+
+@router.post("/transfers/reject")
+def transfer_reject(body: PairIn, s: Session = Depends(get_session)):
+    transfers.reject(s, body.a_id, body.b_id)
+    return {"ok": True}
+

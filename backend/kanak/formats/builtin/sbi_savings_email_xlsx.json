@@ -1,0 +1,42 @@
+{
+  "key": "sbi_savings_email_xlsx",
+  "version": 1,
+  "name": "SBI · Savings (e-mail statement)",
+  "bank": "State Bank of India",
+  "account_kind": "bank",
+  "notes": "Password-protected XLSX sent by e-mail. Details are wrapped across lines (sometimes mid-word) and start with a type code such as 'WDL TFR'. Amounts are stored as text.",
+  "detect": {"text_any": ["State Bank of India", "SBIN0"]},
+  "header": ["Date", "Details", "Ref No/Cheque No", "Debit", "Credit", "Balance"],
+  "columns": {
+    "date": "Date",
+    "description": "Details",
+    "ref": "Ref No/Cheque No",
+    "debit": "Debit",
+    "credit": "Credit",
+    "balance": "Balance"
+  },
+  "amount_style": "debit_credit",
+  "date_formats": ["%d/%m/%Y", "%d-%m-%Y", "%d %b %Y"],
+  "stop_at": ["Statement Summary"],
+  "description": {
+    "join_lines": "nospace",
+    "type_code": "^\\s*(?P<code>[A-Z][A-Z/.]*(?: [A-Z/.]+)*)\\s{2,}(?P<rest>.*)$",
+    "strip": ["\\s{2,}\\d{10,}\\s+AT\\s+\\d+\\s+\\S.*$"]
+  },
+  "meta": {
+    "account_number": "Account Number",
+    "period": "Statement From"
+  },
+  "summary": {
+    "anchor": "Brought Forward",
+    "fields": {
+      "opening": "Brought Forward",
+      "debit_count": "Dr Count",
+      "credit_count": "Cr Count",
+      "debits": "Total Debits",
+      "credits": "Total Credits",
+      "closing": "Closing Balance"
+    }
+  },
+  "dedupe": ["date", "amount", "balance"]
+}

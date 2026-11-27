@@ -1,0 +1,223 @@
+from datetime import date
+
+from .conftest import acct_id, new_account
+from .fakes import generic_csv, sbi_like, slice_like
+
+AUG = [
+    (date(2026, 8, 1), " DEP TFR   NEFT*HDFC0000001*HDFCH0000001*EMPLOYER PVT L   0000000000003 AT 00001 SAMPLE", 5000000),
+    (date(2026, 8, 3), " WDL TFR   UPI/DR/123456789012/GROCER/SBIN/grocer@ok/Paym   0000000000001 AT 00001 SAMPLE", -71000),
+    (date(2026, 8, 3), " WDL TFR   UPI/DR/123456789013/TEA STAL/SBIN/tea@ok/Paym   0000000000001 AT 00001 SAMPLE", -2000),
+    (date(2026, 8, 3), " WDL TFR   UPI/DR/123456789014/TEA STAL/SBIN/tea@ok/Paym   0000000000001 AT 00001 SAMPLE", -2000),
+    (date(2026, 8, 9), " INTEREST CREDIT", 1200),
+    (date(2026, 8, 16), " WDL TFR   UPI/DR/300000000001/slice sm/NESF/ccrepaymen/Paym   0000000000001 AT 00001 SAMPLE", -350000),
+    (date(2026, 8, 20), " WDL TFR   UPI/DR/600000000001/CRED Club/UTIB/cred.club@/pay   0000000000002 AT 00001 SAMPLE", -500000),
+]
+SEP = [
+    (date(2026, 9, 2), " WDL TFR   UPI/DR/223456789012/GROCER/SBIN/grocer@ok/Paym   0000000000001 AT 00001 SAMPLE", -45000),
+    (date(2026, 9, 5), " CEMTEX DEP   ACHCr NACH0000000001\n 00000924 SOME PHARMA", 750),
+]
+OPENING = 100000
+
+
+def upload(client, data, password=None, name="Email_Statement.xlsx"):
+    files = {"file": (name, data, "application/octet-stream")}
+    return client.post("/api/imports", files=files, data={"password": password} if password else {})
+
+
+def run_import(client, data, account_id, password=None):
+    r = upload(client, data, password)
+    assert r.status_code == 200, r.text
+    up = r.json()
+    fmt = up["detections"][0]["format_id"]
+    p = client.post(f"/api/imports/{up['batch_id']}/preview", json={"account_id": account_id, "format_id": fmt})
+    assert p.status_code == 200, p.text
+    c = client.post(f"/api/imports/{up['batch_id']}/commit")
+    assert c.status_code == 200, c.text
+    return up, p.json(), c.json()
+
+
+def test_full_import_dedupe_continuity_and_undo(client):
+    sbi = new_account(client, "Assets › Bank accounts", "SBI Savings")
+    aug = sbi_like(AUG, OPENING, password="pw123")
+
+    assert upload(client, aug).json()["code"] == "password_required"
+    assert upload(client, aug, "wrong").json()["code"] == "wrong_password"
+
+    up, prev, res = run_import(client, aug, sbi, password="pw123")
+    assert up["detections"][0]["name"].startswith("SBI")
+    checks = {c["key"]: c["status"] for c in prev["checks"]}
+    assert checks["row_balance"] == "pass" and checks["summary"] == "pass" and checks["continuity"] == "skip"
+    assert prev["rows_new"] == 7 and prev["rows_duplicate"] == 0
+    assert res["imported"] == 7 and res["notes"]  # opening balance was set from the file
+    # Two identical tea payments on the same day are both kept
+    teas = client.get("/api/transactions", params={"q": "tea"}).json()
+    assert teas["total"] == 2
+
+    # Interest went to Income › Interest by default rule; card payments flagged as transfers
+    txns = client.get("/api/transactions", params={"account_id": sbi, "limit": 50}).json()["items"]
+    interest = next(t for t in txns if t["description"] == "INTEREST CREDIT")
+    assert interest["lines"][1]["account"] == "Interest" and interest["categorized_by"] == "rule"
+    cred = next(t for t in txns if "CRED" in t["description"])
+    assert cred["status"] == "transfer_pending"
+
+    # Ledger balance equals the statement's closing balance
+    dash = client.get("/api/dashboard", params={"month": "2026-08"}).json()
+    sbi_row = next(a for a in dash["accounts"] if a["id"] == sbi)
+    closing = OPENING + sum(a for *_, a in AUG)
+    assert sbi_row["balance"] == closing
+    assert any(h["level"] == "ok" for h in dash["health"])
+
+    # Overlapping second file: Aug again + Sep. Aug rows are duplicates; continuity passes.
+    both = sbi_like(AUG + SEP, OPENING, password="pw123", period=("01-08-2026", "30-09-2026"))
+    up2, prev2, res2 = run_import(client, both, sbi, password="pw123")
+    assert prev2["rows_duplicate"] == 7 and prev2["rows_new"] == 2
+    assert {c["key"]: c["status"] for c in prev2["checks"]}["continuity"] == "pass"
+    assert res2["imported"] == 2
+
+    # Undo the second import only
+    u = client.post(f"/api/imports/{up2['batch_id']}/undo").json()
+    assert u["removed"] == 2
+    assert client.get("/api/transactions", params={"account_id": sbi}).json()["total"] == 7
+
+
+def test_continuity_detects_gap(client):
+    sbi = new_account(client, "Assets › Bank accounts", "SBI")
+    run_import(client, sbi_like(AUG, OPENING), sbi)
+    later_opening = OPENING + sum(a for *_, a in AUG) - 99900  # something is missing in between
+    _, prev, _ = run_import(client, sbi_like([(date(2026, 10, 2), " INTEREST CREDIT", 10)], later_opening), sbi)
+    assert {c["key"]: c["status"] for c in prev["checks"]}["continuity"] == "fail"
+
+
+def test_transfer_between_own_accounts(client):
+    sbi = new_account(client, "Assets › Bank accounts", "SBI")
+    slc = new_account(client, "Assets › Bank accounts", "slice Savings")
+    run_import(client, sbi_like(AUG, OPENING), sbi)
+    run_import(client, slice_like([(date(2026, 8, 16), "Fund Transfer-Credit-REF 700000000001-slice small finance bank-NESF-X-Payout", "R1", 350000),
+                                   (date(2026, 8, 17), "Interest Cr. for 16-Aug-2026", "R2", 51)]), slc)
+    sugg = client.get("/api/transfers/suggestions").json()
+    pair = next(x for x in sugg if {x["a"]["account_id"], x["b"]["account_id"]} == {sbi, slc})
+    assert pair["a"]["amount"] == -pair["b"]["amount"]
+    r = client.post("/api/transfers/confirm", json={"a_id": pair["a"]["id"], "b_id": pair["b"]["id"]})
+    assert r.status_code == 200, r.text
+    dash = client.get("/api/dashboard", params={"month": "2026-08"}).json()
+    bal = {a["id"]: a["balance"] for a in dash["accounts"]}
+    assert bal[slc] == 350000 + 51
+    assert bal[sbi] == OPENING + sum(a for *_, a in AUG)
+    # A transfer is not income
+    assert dash["income"] == 5000000 * 0 + 1200 + 51  # only interest is categorized income; salary NEFT is uncategorized
+    assert not any({x["a"]["account_id"], x["b"]["account_id"]} == {sbi, slc} for x in client.get("/api/transfers/suggestions").json())
+
+
+def test_split_with_people_and_rule_from_it(client):
+    sbi = new_account(client, "Assets › Bank accounts", "SBI")
+    run_import(client, sbi_like(AUG, OPENING), sbi)
+    rahul = client.post("/api/people", json={"name": "Rahul", "aliases": ["rahul.k@okaxis"]}).json()["id"]
+    eat = acct_id(client, "Expenses › Food › Eating out")
+    grocer = next(t for t in client.get("/api/transactions", params={"q": "GROCER"}).json()["items"])
+    assert grocer["amount"] == -71000
+    r = client.put(f"/api/transactions/{grocer['id']}/lines", json={
+        "lines": [{"account_id": eat, "amount": 35500}, {"account_id": rahul, "amount": 35500, "memo": "his half"}],
+        "create_rule": True})
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "categorized"
+    people = client.get("/api/people").json()
+    assert next(p for p in people if p["id"] == rahul)["balance"] == 35500  # Rahul owes 355
+    # Lines that don't add up are refused
+    bad = client.put(f"/api/transactions/{grocer['id']}/lines", json={"lines": [{"account_id": eat, "amount": 100}]})
+    assert bad.status_code == 400
+    # Manual entry: Rahul paid ₹900 for a movie, my share 300 -> I owe him
+    ent = acct_id(client, "Expenses › Entertainment")
+    m = client.post("/api/transactions", json={"date": "2026-08-10", "description": "Movie",
+                                               "lines": [{"account_id": rahul, "amount": -30000}, {"account_id": ent, "amount": 30000}]})
+    assert m.status_code == 200, m.text
+    hist = client.get(f"/api/people/{rahul}/history").json()
+    assert [h["balance"] for h in hist] == [35500, 5500]
+    # The rule created from the split exists
+    rules = client.get("/api/rules").json()
+    assert any(r["action"]["type"] == "split" and r["conditions"][0]["value"] == "Grocer" for r in rules)
+
+
+def test_person_alias_moves_past_upi_rows(client):
+    sbi = new_account(client, "Assets › Bank accounts", "SBI")
+    rows = [(date(2026, 8, 1), " WDL TFR   UPI/DR/100000000001/MOHAMMED/BARB/ameenabc/Paym", -10000),
+            (date(2026, 8, 2), " WDL TFR   UPI/DR/100000000002/MOHAMMED/SBIN/jafarxyz/Paym", -20000)]
+    run_import(client, sbi_like(rows, OPENING), sbi)
+    # Same truncated name, so one payee for now
+    assert len({t["payee_id"] for t in client.get("/api/transactions").json()["items"]}) == 1
+    ameen = client.post("/api/people", json={"name": "Ameen"}).json()["id"]
+    assert client.post(f"/api/people/{ameen}/aliases", json={"text": "ameenabc"}).status_code == 200
+    items = {t["upi"]: t for t in client.get("/api/transactions").json()["items"]}
+    assert items["ameenabc"]["lines"][1]["account_id"] == ameen  # went to Ameen automatically
+    assert items["jafarxyz"]["status"] == "uncategorized"  # the other Mohammed is untouched
+    assert next(p for p in client.get("/api/people").json() if p["id"] == ameen)["balance"] == 10000
+
+
+def test_review_groups_bulk_and_rules(client):
+    sbi = new_account(client, "Assets › Bank accounts", "SBI")
+    run_import(client, sbi_like(AUG, OPENING), sbi)
+    groups = client.get("/api/review/groups").json()
+    tea = next(g for g in groups if g["payee"] == "Tea Stal")
+    assert tea["count"] == 2
+    eat = acct_id(client, "Expenses › Food › Eating out")
+    r = client.post("/api/transactions/categorize", json={"ids": tea["ids"], "account_id": eat, "remember": True}).json()
+    assert r == {"updated": 2, "rules_created": 1}
+    # Rule tester sees both
+    t = client.post("/api/rules/test", json={"match": "all", "conditions": [{"field": "payee", "op": "equals", "value": "Tea Stal"}]}).json()
+    assert t["count"] == 2
+    # Salary rule, then re-apply
+    sal = acct_id(client, "Income › Salary")
+    client.post("/api/rules", json={"name": "Salary", "match": "all", "conditions": [
+        {"field": "description", "op": "contains", "value": "EMPLOYER"}, {"field": "direction", "op": "equals", "value": "in"}],
+        "action": {"type": "category", "account_id": sal}})
+    client.post("/api/rules/apply")
+    dash = client.get("/api/dashboard", params={"month": "2026-08"}).json()
+    assert dash["income"] == 5000000 + 1200
+
+
+def test_custom_format_via_wizard(client):
+    fed = new_account(client, "Assets › Bank accounts", "Federal")
+    up = upload(client, generic_csv(), name="fed.csv").json()
+    assert up["file_kind"] == "csv" and up["detections"] == []
+    sug = client.get(f"/api/imports/{up['batch_id']}/suggest").json()
+    assert sug["header_row"] == 4
+    assert sug["columns"]["date"] == "Txn Date" and sug["columns"]["amount"] == "Amount" and sug["columns"]["drcr"] == "Dr/Cr"
+    assert sug["amount_style"] == "amount_drcr_column" and sug["date_format"] == "%d-%m-%Y"
+    spec = {"header": sug["header"], "columns": sug["columns"], "amount_style": sug["amount_style"],
+            "date_formats": [sug["date_format"]], "stop_at": ["End of statement"], "dedupe": ["date", "amount", "balance"]}
+    test = client.post("/api/formats/test", json={"batch_id": up["batch_id"], "spec": spec}).json()
+    assert test["ok"] and test["rows_found"] == 3
+    f = client.post("/api/formats", json={"name": "Federal savings (mine)", "spec": spec}).json()
+    p = client.post(f"/api/imports/{up['batch_id']}/preview", json={"account_id": fed, "format_id": f["id"]}).json()
+    assert {c["key"]: c["status"] for c in p["checks"]}["row_balance"] == "pass"
+    assert client.post(f"/api/imports/{up['batch_id']}/commit").json()["imported"] == 3
+    # Next upload of the same layout is detected automatically
+    again = upload(client, generic_csv(), name="fed2.csv").json()
+    assert again["detections"][0]["format_id"] == f["id"] and again["already_imported"]
+
+
+def test_builtin_format_is_read_only_but_can_be_copied(client):
+    fmts = client.get("/api/formats").json()
+    sbi = next(f for f in fmts if f["key"] == "sbi_savings_email_xlsx")
+    assert client.put(f"/api/formats/{sbi['id']}", json={"name": "x", "spec": sbi["spec"]}).status_code == 400
+    copy = client.post(f"/api/formats/{sbi['id']}/duplicate").json()
+    assert not copy["builtin"] and copy["name"].endswith("(my copy)")
+
+
+def test_accounts_tree_rules(client):
+    roots = client.get("/api/accounts").json()
+    assert [r["name"] for r in roots] == ["Assets", "Liabilities", "Income", "Expenses", "Equity"]
+    assert client.patch(f"/api/accounts/{roots[0]['id']}", json={"name": "Stuff"}).status_code == 400
+    g = client.post("/api/accounts", json={"name": "Kids", "parent_id": acct_id(client, "Expenses"), "is_group": True}).json()["id"]
+    leaf = client.post("/api/accounts", json={"name": "School fees", "parent_id": g}).json()["id"]
+    assert client.post("/api/accounts", json={"name": "Nope", "parent_id": leaf}).status_code == 400  # leaf is not a group
+    assert client.patch(f"/api/accounts/{leaf}", json={"parent_id": acct_id(client, "Income")}).status_code == 400
+    assert client.delete(f"/api/accounts/{g}").status_code == 409  # not empty
+    assert client.delete(f"/api/accounts/{leaf}").status_code == 200
+
+
+def test_dashboard_defaults_to_latest_month_with_data(client):
+    sbi = new_account(client, "Assets › Bank accounts", "SBI Savings")
+    run_import(client, sbi_like(SEP, OPENING), sbi)
+    d = client.get("/api/dashboard").json()
+    assert d["month"] == "2026-09"  # not the (empty) current month
+    assert client.get("/api/dashboard?month=2026-08").json()["month"] == "2026-08"

@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kanak · Rules</title>
+<style>
+:root{--bg:#f5f6f8;--panel:#fff;--ink:#1c2230;--muted:#6b7385;--line:#e4e7ec;--soft:#f0f2f5;--brand:#c8902a;--brand-ink:#7a5410;--brand-soft:#fbf2df;--green:#15803d;--green-soft:#e7f6ec;--red:#c0392b;--red-soft:#fdecea;--blue:#2457c5;--blue-soft:#e8eefb;--side:#141925}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+a{color:var(--blue)}
+.app{display:flex;min-height:100vh}
+.side{width:216px;flex-shrink:0;background:var(--side);color:#c3cad6;padding:18px 12px;position:sticky;top:0;height:100vh}
+.logo{font-size:20px;font-weight:700;color:#fff;padding:2px 10px 18px;letter-spacing:.5px}
+.logo b{color:var(--brand)}
+.side a{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:7px;color:inherit;text-decoration:none;margin-bottom:2px}
+.side a:hover{background:#1f2633}
+.side a.on{background:var(--brand);color:#231600;font-weight:600}
+.side .cnt{margin-left:auto;background:#2b3343;color:#fff;border-radius:10px;font-size:11px;padding:0 7px}
+.side a.on .cnt{background:#00000022;color:#231600}
+main{flex:1;min-width:0;padding:22px 30px 40px}
+.demo{background:var(--brand-soft);color:var(--brand-ink);border:1px dashed var(--brand);border-radius:8px;padding:6px 12px;font-size:12px;margin-bottom:18px}
+.head{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.head h1{font-size:22px;margin:0}
+.head p{margin:2px 0 0;color:var(--muted)}
+.head .act{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.card h2{font-size:15px;margin:0 0 12px}
+.grid{display:grid;gap:16px}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;color:var(--ink);padding:7px 12px;border-radius:7px;font:inherit;cursor:pointer;text-decoration:none}
+.btn:hover{background:var(--soft)}
+.btn.pri{background:var(--ink);border-color:var(--ink);color:#fff}
+.btn.sm{padding:3px 8px;font-size:12px}
+table{width:100%;border-collapse:collapse}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:600}
+tr:last-child td{border-bottom:0}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pos{color:var(--green)}.neg{color:var(--red)}.mut{color:var(--muted)}
+.pill{display:inline-block;padding:1px 8px;border-radius:20px;font-size:12px;background:var(--soft);color:var(--muted);white-space:nowrap}
+.pill.g{background:var(--green-soft);color:var(--green)}.pill.r{background:var(--red-soft);color:var(--red)}.pill.b{background:var(--blue-soft);color:var(--blue)}.pill.y{background:var(--brand-soft);color:var(--brand-ink)}
+select,input{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink)}
+.small{font-size:12px}
+.scroll{overflow-x:auto}
+@media (max-width:860px){.app{flex-direction:column}.side{width:auto;height:auto;position:static;display:flex;overflow-x:auto;padding:10px;gap:4px}.logo{padding:6px 10px}.side a{white-space:nowrap}main{padding:16px}}
+
+/* page */
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:16px}
+.tabs button{border:0;background:none;padding:8px 14px;font:inherit;cursor:pointer;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button.on{color:var(--ink);border-color:var(--ink);font-weight:600}
+.pane{display:none}.pane.on{display:block}
+.layout{grid-template-columns:1fr 400px;align-items:start}
+@media (max-width:1200px){.layout{grid-template-columns:1fr}}
+.cond{display:inline-block;font-size:12px;background:var(--blue-soft);color:var(--blue);border-radius:5px;padding:1px 7px;margin:2px 3px 2px 0;white-space:nowrap}
+.actn{display:inline-block;font-size:12px;background:var(--green-soft);color:var(--green);border-radius:5px;padding:1px 7px;margin:2px 3px 2px 0;white-space:nowrap}
+.and{font-size:11px;color:var(--muted);margin-right:3px}
+.drag{color:#b4b8c0;cursor:grab;width:14px}
+tr.sel td{background:var(--brand-soft)}
+.tog{width:34px;height:18px;border-radius:9px;background:var(--green);position:relative;display:inline-block}
+.tog::after{content:"";position:absolute;right:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff}
+.tog.off{background:#cbd0d8}.tog.off::after{right:auto;left:2px}
+.ed .row{display:flex;gap:6px;margin-bottom:6px;flex-wrap:wrap}
+.ed .row select,.ed .row input{flex:1;min-width:90px}
+.ed h4{margin:14px 0 6px;font-size:13px}
+.test{background:var(--soft);border-radius:8px;padding:10px;margin-top:12px;font-size:12px}
+.test div{display:flex;justify-content:space-between;gap:8px;padding:2px 0}
+code,.mono{font-family:Consolas,"Cascadia Mono",monospace;font-size:12px}
+.tpl{background:var(--soft);border-radius:6px;padding:6px 8px;display:block;margin:4px 0}
+.tpl b{color:var(--brand-ink)}
+</style>
+</head>
+<body>
+<div class="app">
+<nav class="side">
+  <div class="logo">Kan<b>ak</b></div>
+  <a href="index.html">Dashboard</a>
+  <a href="transactions.html">Transactions <span class="cnt">37</span></a>
+  <a href="import.html">Import</a>
+  <a href="accounts.html">Accounts</a>
+  <a href="people.html">People</a>
+  <a href="rules.html" class="on">Rules</a>
+  <a href="formats.html">Bank formats</a>
+</nav>
+<main>
+  <div class="demo">Demo · hardcoded data, nothing is saved</div>
+  <div class="head">
+    <div><h1>Rules</h1><p>How raw bank text becomes a payee, and how a payee becomes a category. Plain logic, no AI.</p></div>
+    <div class="act"><button class="btn">Re-run rules on past transactions</button><button class="btn pri">+ New rule</button></div>
+  </div>
+
+  <div class="tabs">
+    <button class="on" data-t="0">Category rules (6)</button>
+    <button data-t="1">Payee cleaning</button>
+    <button data-t="2">Payee aliases (48)</button>
+  </div>
+
+  <!-- RULES -->
+  <section class="pane on">
+    <div class="grid layout">
+      <div class="card scroll" style="padding:6px">
+        <table>
+          <tr><th></th><th>#</th><th>When</th><th>Then</th><th class="num">Matched</th><th>On</th></tr>
+          <tr><td class="drag">⋮⋮</td><td>1</td><td><span class="cond">description contains “CC 0000”</span><span class="and">OR</span><span class="cond">contains “CREDIT CARD”</span></td><td><span class="actn">Transfer → matching card by last 4</span></td><td class="num">12</td><td><span class="tog"></span></td></tr>
+          <tr class="sel"><td class="drag">⋮⋮</td><td>2</td><td><span class="cond">payee = Suresh (landlord)</span><span class="and">AND</span><span class="cond">amount = 30,000</span></td><td><span class="actn">50% Housing › Rent</span><span class="actn">50% People › Arjun</span></td><td class="num">6</td><td><span class="tog"></span></td></tr>
+          <tr><td class="drag">⋮⋮</td><td>3</td><td><span class="cond">money in</span><span class="and">AND</span><span class="cond">description contains “SALARY”</span></td><td><span class="actn">Income › Salary</span></td><td class="num">6</td><td><span class="tog"></span></td></tr>
+          <tr><td class="drag">⋮⋮</td><td>4</td><td><span class="cond">payee is a person alias</span></td><td><span class="actn">People › that person</span></td><td class="num">31</td><td><span class="tog"></span></td></tr>
+          <tr><td class="drag">⋮⋮</td><td>5</td><td><span class="cond">payee in Swiggy, Zomato</span></td><td><span class="actn">Food › Eating out</span></td><td class="num">54</td><td><span class="tog"></span></td></tr>
+          <tr><td class="drag">⋮⋮</td><td>6</td><td><span class="cond">payee in Indian Oil, HPCL, BPCL</span></td><td><span class="actn">Transport › Fuel</span></td><td class="num">17</td><td><span class="tog off"></span></td></tr>
+        </table>
+        <p class="small mut" style="padding:0 10px">Rules run top to bottom; the first one that matches wins. Drag to reorder. Anything you categorize by hand is never overwritten by a rule.</p>
+      </div>
+
+      <div class="card ed">
+        <h2>Edit rule #2</h2>
+        <div class="row"><input value="Rent split with Arjun"></div>
+        <h4>When all of these match</h4>
+        <div class="row"><select><option>Payee</option></select><select><option>is</option><option>contains</option><option>starts with</option><option>matches pattern</option></select><input value="Suresh (landlord)"></div>
+        <div class="row"><select><option>Amount</option></select><select><option>equals</option><option>between</option></select><input value="30,000"></div>
+        <div class="row"><select><option>Account</option></select><select><option>is</option></select><select><option>any account</option><option>HDFC Savings ••4821</option></select></div>
+        <button class="btn sm">+ Condition</button>
+        <h4>Then</h4>
+        <div class="row"><select><option>Split</option><option>Set category</option><option>Mark as transfer</option><option>Set payee</option><option>Add tag</option></select></div>
+        <div class="row"><select><option>Housing › Rent</option></select><input value="50%" style="max-width:80px"></div>
+        <div class="row"><select><option>People › Arjun (flatmate)</option></select><input value="50%" style="max-width:80px"></div>
+        <div class="test">
+          <b>Test against past transactions: 6 match</b>
+          <div><span>03 Nov · Suresh (landlord)</span><span>−30,000</span></div>
+          <div><span>03 Oct · Suresh (landlord)</span><span>−30,000</span></div>
+          <div><span>04 Sep · Suresh (landlord)</span><span>−30,000</span></div>
+          <div class="mut"><span>+ 3 more</span><span></span></div>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button class="btn">Delete</button><button class="btn pri">Save &amp; apply to 6</button></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CLEANING -->
+  <section class="pane">
+    <div class="card">
+      <h2>Payee cleaning templates</h2>
+      <p class="small mut" style="margin-top:-6px">Indian bank narrations follow a few patterns. Each template pulls the payee out of the raw text, before any alias or rule runs.</p>
+      <table>
+        <tr><th>Pattern</th><th>Example raw text</th><th>Payee pulled out</th></tr>
+        <tr><td><span class="tpl">UPI-<b>{payee}</b>-{upi id}-{ifsc}-{ref}-…</span></td><td class="mono">UPI-RAMESH KIRANA STORE-PAYTMQR28100@PAYTM-…</td><td>RAMESH KIRANA STORE · <span class="mut">upi id: paytmqr28100@paytm</span></td></tr>
+        <tr><td><span class="tpl">UPI/{ref}/<b>{payee}</b>/{upi id}/…</span></td><td class="mono">UPI/434512345678/SWIGGY LIMITED/swiggy@icici/Payment</td><td>SWIGGY LIMITED</td></tr>
+        <tr><td><span class="tpl">NEFT CR-{ifsc}-<b>{payee}</b>-{remark}</span></td><td class="mono">NEFT CR-CITI0000002-ACME TECH PVT LTD-SALARY NOV</td><td>ACME TECH PVT LTD</td></tr>
+        <tr><td><span class="tpl">ACH D- <b>{payee}</b>-{ref}</span></td><td class="mono">ACH D- SURESH LANDLORD-HDFC00000001</td><td>SURESH LANDLORD</td></tr>
+        <tr><td><span class="tpl">POS {card} <b>{payee}</b></span></td><td class="mono">POS 4xxxxx1234 INDIAN OIL COR</td><td>INDIAN OIL COR</td></tr>
+        <tr><td><span class="tpl"><b>{payee}</b> {city} IN</span> <span class="small mut">(cards)</span></td><td class="mono">TRUFFLES KORAMANGALA BANGALORE IN</td><td>TRUFFLES</td></tr>
+      </table>
+      <p class="small mut">After a template, the app also removes long digit runs, dates and extra spaces. You can add your own templates.</p>
+    </div>
+  </section>
+
+  <!-- ALIASES -->
+  <section class="pane">
+    <div class="card scroll">
+      <h2>Payee aliases</h2>
+      <p class="small mut" style="margin-top:-6px">Many raw names, one clean payee.</p>
+      <table>
+        <tr><th>Raw name or UPI ID</th><th>Clean payee</th><th>Goes to</th></tr>
+        <tr><td class="mono">SWIGGY LIMITED · SWIGGY8@YBL · BUNDL TECHNOLOGIES</td><td>Swiggy</td><td class="mut">via rule #5</td></tr>
+        <tr><td class="mono">ZOMATO LTD · ZOMATO@HDFCBANK</td><td>Zomato</td><td class="mut">via rule #5</td></tr>
+        <tr><td class="mono">AMAZON PAY · AMAZONUPI@APL · AMZN MKTP IN</td><td>Amazon</td><td>Shopping › Online</td></tr>
+        <tr><td class="mono">INDIAN OIL COR · IOCL</td><td>Indian Oil</td><td class="mut">via rule #6</td></tr>
+        <tr><td class="mono">RAHUL KUMAR · RAHUL.K@OKAXIS</td><td>Rahul</td><td>People › Rahul</td></tr>
+        <tr><td class="mono">SURESH LANDLORD</td><td>Suresh (landlord)</td><td class="mut">via rule #2</td></tr>
+        <tr><td colspan="3" class="small mut">+ 42 more</td></tr>
+      </table>
+    </div>
+  </section>
+</main>
+</div>
+<script>
+const tb=[...document.querySelectorAll('.tabs button')], panes=[...document.querySelectorAll('.pane')];
+tb.forEach((b,i)=>b.onclick=()=>{tb.forEach((x,k)=>x.classList.toggle('on',k===i));panes.forEach((p,k)=>p.classList.toggle('on',k===i));});
+</script>
+</body>
+</html>

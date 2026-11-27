@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kanak · Accounts</title>
+<style>
+:root{--bg:#f5f6f8;--panel:#fff;--ink:#1c2230;--muted:#6b7385;--line:#e4e7ec;--soft:#f0f2f5;--brand:#c8902a;--brand-ink:#7a5410;--brand-soft:#fbf2df;--green:#15803d;--green-soft:#e7f6ec;--red:#c0392b;--red-soft:#fdecea;--blue:#2457c5;--blue-soft:#e8eefb;--side:#141925}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+a{color:var(--blue)}
+.app{display:flex;min-height:100vh}
+.side{width:216px;flex-shrink:0;background:var(--side);color:#c3cad6;padding:18px 12px;position:sticky;top:0;height:100vh}
+.logo{font-size:20px;font-weight:700;color:#fff;padding:2px 10px 18px;letter-spacing:.5px}
+.logo b{color:var(--brand)}
+.side a{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:7px;color:inherit;text-decoration:none;margin-bottom:2px}
+.side a:hover{background:#1f2633}
+.side a.on{background:var(--brand);color:#231600;font-weight:600}
+.side .cnt{margin-left:auto;background:#2b3343;color:#fff;border-radius:10px;font-size:11px;padding:0 7px}
+.side a.on .cnt{background:#00000022;color:#231600}
+main{flex:1;min-width:0;padding:22px 30px 40px}
+.demo{background:var(--brand-soft);color:var(--brand-ink);border:1px dashed var(--brand);border-radius:8px;padding:6px 12px;font-size:12px;margin-bottom:18px}
+.head{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.head h1{font-size:22px;margin:0}
+.head p{margin:2px 0 0;color:var(--muted)}
+.head .act{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.card h2{font-size:15px;margin:0 0 12px}
+.grid{display:grid;gap:16px}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;color:var(--ink);padding:7px 12px;border-radius:7px;font:inherit;cursor:pointer;text-decoration:none}
+.btn:hover{background:var(--soft)}
+.btn.pri{background:var(--ink);border-color:var(--ink);color:#fff}
+.btn.sm{padding:3px 8px;font-size:12px}
+table{width:100%;border-collapse:collapse}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:600}
+tr:last-child td{border-bottom:0}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pos{color:var(--green)}.neg{color:var(--red)}.mut{color:var(--muted)}
+.pill{display:inline-block;padding:1px 8px;border-radius:20px;font-size:12px;background:var(--soft);color:var(--muted);white-space:nowrap}
+.pill.g{background:var(--green-soft);color:var(--green)}.pill.r{background:var(--red-soft);color:var(--red)}.pill.b{background:var(--blue-soft);color:var(--blue)}.pill.y{background:var(--brand-soft);color:var(--brand-ink)}
+select,input{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink)}
+.small{font-size:12px}
+.scroll{overflow-x:auto}
+@media (max-width:860px){.app{flex-direction:column}.side{width:auto;height:auto;position:static;display:flex;overflow-x:auto;padding:10px;gap:4px}.logo{padding:6px 10px}.side a{white-space:nowrap}main{padding:16px}}
+
+/* page */
+.layout{grid-template-columns:1fr 300px}
+@media (max-width:1100px){.layout{grid-template-columns:1fr}}
+#tree tr.grp td:first-child{font-weight:600;cursor:pointer}
+#tree tr.root td{background:#fafbfc;font-weight:700}
+#tree tr.root td:first-child{cursor:pointer}
+#tree tr:hover td{background:#f7f8fa}
+.car{display:inline-block;width:16px;color:var(--muted);transition:transform .15s}
+.closed .car{transform:rotate(-90deg)}
+.rowact{visibility:hidden}
+tr:hover .rowact{visibility:visible}
+.lock{font-size:11px;color:var(--muted);font-weight:400;margin-left:6px}
+.modal{position:fixed;inset:0;background:#0f172a66;display:none;align-items:center;justify-content:center;padding:16px;z-index:10}
+.modal.open{display:flex}
+.box{background:#fff;border-radius:12px;width:440px;max-width:100%;padding:20px}
+.box h3{margin:0 0 14px}
+.f{margin-bottom:12px}
+.f label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+.f input,.f select{width:100%}
+.seg{display:flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.seg button{flex:1;border:0;background:#fff;padding:7px;font:inherit;cursor:pointer}
+.seg button.on{background:var(--ink);color:#fff}
+.note li{margin-bottom:8px}
+.note{padding-left:18px;margin:0}
+</style>
+</head>
+<body>
+<div class="app">
+<nav class="side">
+  <div class="logo">Kan<b>ak</b></div>
+  <a href="index.html">Dashboard</a>
+  <a href="transactions.html">Transactions <span class="cnt">37</span></a>
+  <a href="import.html">Import</a>
+  <a href="accounts.html" class="on">Accounts</a>
+  <a href="people.html">People</a>
+  <a href="rules.html">Rules</a>
+  <a href="formats.html">Bank formats</a>
+</nav>
+<main>
+  <div class="demo">Demo · hardcoded data, nothing is saved</div>
+  <div class="head">
+    <div><h1>Accounts</h1><p>Your chart of accounts. The 5 top-level types are fixed; everything under them is yours.</p></div>
+    <div class="act">
+      <button class="btn" onclick="toggleAll(true)">Collapse all</button>
+      <button class="btn" onclick="toggleAll(false)">Expand all</button>
+      <button class="btn pri" onclick="openModal()">+ New group / account</button>
+    </div>
+  </div>
+
+  <div class="grid layout">
+    <div class="card scroll" style="padding:6px 6px">
+      <table id="tree">
+        <thead><tr><th>Name</th><th>Type</th><th class="num">Nov activity</th><th class="num">Balance</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h2>How this works</h2>
+      <ul class="note small">
+        <li><b>Groups</b> can be nested to any depth. <b>Accounts</b> are the leaves that transactions post to.</li>
+        <li>Your banks, cards, wallets and cash are accounts. So are your categories (Groceries, Rent) and your people.</li>
+        <li><b>People</b> have one account each. A <span class="pos">positive</span> balance means they owe you, <span class="neg">negative</span> means you owe them. It can flip any time.</li>
+        <li>Accounts with transactions can be <b>archived</b>, not deleted, so history stays intact.</li>
+        <li>Moving an account to another group is just a re-parent. Past transactions follow it.</li>
+      </ul>
+    </div>
+  </div>
+</main>
+</div>
+
+<div class="modal" id="modal" onclick="if(event.target===this)closeModal()">
+  <div class="box">
+    <h3>New group or account</h3>
+    <div class="f"><label>What are you creating?</label>
+      <div class="seg"><button id="kAcc" class="on" onclick="kind('acc')">Account</button><button id="kGrp" onclick="kind('grp')">Group</button></div>
+    </div>
+    <div class="f"><label>Name</label><input id="nm" placeholder="e.g. Kotak Savings, Swiggy Instamart, Rahul"></div>
+    <div class="f"><label>Under group</label><select id="parent"></select></div>
+    <div id="accFields">
+      <div class="f"><label>Account kind</label>
+        <select><option>Category (income / expense)</option><option>Bank account</option><option>Credit card</option><option>Wallet</option><option>Cash</option><option>Person</option><option>Loan</option></select>
+      </div>
+      <div class="f" style="display:flex;gap:10px">
+        <div style="flex:1"><label>Last 4 digits (optional)</label><input placeholder="4821"></div>
+        <div style="flex:1"><label>Opening balance ₹</label><input placeholder="0.00"></div>
+      </div>
+      <div class="f"><label>Opening balance as of</label><input type="date" value="2026-06-01"></div>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px">
+      <button class="btn" onclick="closeModal()">Cancel</button>
+      <button class="btn pri" onclick="closeModal()">Create</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// [name, type, novActivity, balance, children]
+const T = [
+ ['Assets','root',null,null,[
+   ['Bank accounts','group',null,null,[
+     ['HDFC Savings ••4821','Bank',31840,184250],
+     ['SBI Salary ••0937','Bank',-12400,42180]]],
+   ['Cash & wallets','group',null,null,[
+     ['Cash in hand','Cash',-1800,3200],
+     ['Paytm wallet','Wallet',0,0]]],
+   ['People','group',null,null,[
+     ['Amma','Person',0,5000],
+     ['Rahul','Person',1100,1100],
+     ['Priya','Person',400,400],
+     ['Arjun (flatmate)','Person',-2500,-2500]]]]],
+ ['Liabilities','root',null,null,[
+   ['Credit cards','group',null,null,[
+     ['ICICI Amazon Pay ••9012','Credit card',-3210,-18450],
+     ['Axis Ace ••3345','Credit card',0,-6320]]],
+   ['Loans','group',null,null,[]]]],
+ ['Income','root',null,null,[
+   ['Salary','Category',105000,null],
+   ['Interest','Category',2150,null],
+   ['Cashback & rewards','Category',1350,null],
+   ['Refunds','Category',3500,null]]],
+ ['Expenses','root',null,null,[
+   ['Housing','group',null,null,[['Rent','Category',15000,null],['Maintenance','Category',3000,null]]],
+   ['Food','group',null,null,[['Groceries','Category',8420,null],['Eating out','Category',6400,null]]],
+   ['Shopping','group',null,null,[['Online','Category',9060,null],['Clothing','Category',2500,null]]],
+   ['Transport','group',null,null,[['Fuel','Category',4100,null],['Cab & auto','Category',1640,null],['Metro','Category',500,null]]],
+   ['Bills','group',null,null,[['Electricity','Category',2310,null],['Mobile','Category',799,null],['Internet','Category',1180,null],['OTT subscriptions','Category',1121,null]]],
+   ['Entertainment','group',null,null,[['Movies','Category',1800,null],['Outings','Category',2100,null]]],
+   ['Others','group',null,null,[['Health','Category',3200,null],['Gifts','Category',2500,null],['Misc','Category',2800,null]]]]],
+ ['Equity','root',null,null,[['Opening balances','Category',0,null]]]
+];
+const fmt = n => n==null ? '<span class="mut">—</span>' : (n<0?'−':'')+'₹'+Math.abs(n).toLocaleString('en-IN');
+const sum = (node, i) => node[4] ? node[4].reduce((s,c)=>{const v=sum(c,i);return v==null?s:(s??0)+v},null) : node[i];
+const tb = document.querySelector('#tree tbody');
+const groups = [];
+function render(nodes, depth, path){
+  nodes.forEach((n,k)=>{
+    const p = path + '/' + k, isG = !!n[4];
+    const tr = document.createElement('tr');
+    tr.dataset.path = p;
+    if(isG){ tr.className = n[1]==='root' ? 'root grp' : 'grp'; groups.push([n[0],depth,p]); }
+    const act = sum(n,2), bal = sum(n,3);
+    let typ = n[1]==='root' ? '<span class="lock">fixed type</span>' : n[1]==='group' ? '<span class="mut small">Group</span>' : '<span class="pill">'+n[1]+'</span>';
+    let balCell = fmt(bal);
+    if(n[1]==='Person') balCell = bal>0 ? '<span class="pos">'+fmt(bal)+'</span> <span class="pill g">owes you</span>' : bal<0 ? '<span class="neg">'+fmt(bal)+'</span> <span class="pill r">you owe</span>' : fmt(bal);
+    else if(bal<0) balCell = '<span class="neg">'+fmt(bal)+'</span>';
+    const empty = isG && n[4].length===0 ? ' <span class="mut small">(empty)</span>' : '';
+    tr.innerHTML = `<td style="padding-left:${10+depth*22}px">${isG?'<span class="car">▾</span>':'<span class="car"></span>'}${n[0]}${empty}</td>
+      <td>${typ}</td><td class="num">${fmt(act)}</td><td class="num">${balCell}</td>
+      <td class="num"><span class="rowact">${isG?`<button class="btn sm" onclick="event.stopPropagation();openModal('${p}')">+ Add</button> `:''}${n[1]==='root'?'':'<button class="btn sm" onclick="event.stopPropagation()">Edit</button>'}</span></td>`;
+    if(isG) tr.onclick = () => toggle(tr);
+    tb.appendChild(tr);
+    if(isG) render(n[4], depth+1, p);
+  });
+}
+render(T,0,'');
+function toggle(tr, force){
+  const close = force ?? !tr.classList.contains('closed');
+  tr.classList.toggle('closed', close);
+  const p = tr.dataset.path + '/';
+  tb.querySelectorAll('tr').forEach(r=>{
+    if(!r.dataset.path.startsWith(p)) return;
+    if(close) r.style.display='none';
+    else { r.style.display=''; r.classList.remove('closed'); }
+  });
+}
+function toggleAll(close){ tb.querySelectorAll('tr.root').forEach(r=>toggle(r, close)); }
+const sel = document.getElementById('parent');
+groups.forEach(([name,d,p])=>{ const o=document.createElement('option'); o.value=p; o.textContent='  '.repeat(d*2)+name; sel.appendChild(o); });
+function openModal(p){ if(p) sel.value=p; document.getElementById('modal').classList.add('open'); document.getElementById('nm').focus(); }
+function closeModal(){ document.getElementById('modal').classList.remove('open'); }
+function kind(k){ document.getElementById('kAcc').classList.toggle('on',k==='acc'); document.getElementById('kGrp').classList.toggle('on',k==='grp'); document.getElementById('accFields').style.display=k==='acc'?'':'none'; }
+</script>
+</body>
+</html>

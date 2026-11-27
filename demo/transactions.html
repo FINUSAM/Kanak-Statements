@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kanak · Transactions</title>
+<style>
+:root{--bg:#f5f6f8;--panel:#fff;--ink:#1c2230;--muted:#6b7385;--line:#e4e7ec;--soft:#f0f2f5;--brand:#c8902a;--brand-ink:#7a5410;--brand-soft:#fbf2df;--green:#15803d;--green-soft:#e7f6ec;--red:#c0392b;--red-soft:#fdecea;--blue:#2457c5;--blue-soft:#e8eefb;--side:#141925}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+a{color:var(--blue)}
+.app{display:flex;min-height:100vh}
+.side{width:216px;flex-shrink:0;background:var(--side);color:#c3cad6;padding:18px 12px;position:sticky;top:0;height:100vh}
+.logo{font-size:20px;font-weight:700;color:#fff;padding:2px 10px 18px;letter-spacing:.5px}
+.logo b{color:var(--brand)}
+.side a{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:7px;color:inherit;text-decoration:none;margin-bottom:2px}
+.side a:hover{background:#1f2633}
+.side a.on{background:var(--brand);color:#231600;font-weight:600}
+.side .cnt{margin-left:auto;background:#2b3343;color:#fff;border-radius:10px;font-size:11px;padding:0 7px}
+.side a.on .cnt{background:#00000022;color:#231600}
+main{flex:1;min-width:0;padding:22px 30px 40px}
+.demo{background:var(--brand-soft);color:var(--brand-ink);border:1px dashed var(--brand);border-radius:8px;padding:6px 12px;font-size:12px;margin-bottom:18px}
+.head{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.head h1{font-size:22px;margin:0}
+.head p{margin:2px 0 0;color:var(--muted)}
+.head .act{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.card h2{font-size:15px;margin:0 0 12px}
+.grid{display:grid;gap:16px}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;color:var(--ink);padding:7px 12px;border-radius:7px;font:inherit;cursor:pointer;text-decoration:none}
+.btn:hover{background:var(--soft)}
+.btn.pri{background:var(--ink);border-color:var(--ink);color:#fff}
+.btn.sm{padding:3px 8px;font-size:12px}
+table{width:100%;border-collapse:collapse}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:600}
+tr:last-child td{border-bottom:0}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pos{color:var(--green)}.neg{color:var(--red)}.mut{color:var(--muted)}
+.pill{display:inline-block;padding:1px 8px;border-radius:20px;font-size:12px;background:var(--soft);color:var(--muted);white-space:nowrap}
+.pill.g{background:var(--green-soft);color:var(--green)}.pill.r{background:var(--red-soft);color:var(--red)}.pill.b{background:var(--blue-soft);color:var(--blue)}.pill.y{background:var(--brand-soft);color:var(--brand-ink)}
+select,input{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink)}
+.small{font-size:12px}
+.scroll{overflow-x:auto}
+@media (max-width:860px){.app{flex-direction:column}.side{width:auto;height:auto;position:static;display:flex;overflow-x:auto;padding:10px;gap:4px}.logo{padding:6px 10px}.side a{white-space:nowrap}main{padding:16px}}
+
+/* page */
+.filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.tabs{display:flex;border:1px solid var(--line);border-radius:7px;overflow:hidden;background:#fff}
+.tabs button{border:0;background:none;padding:6px 12px;font:inherit;cursor:pointer}
+.tabs button.on{background:var(--ink);color:#fff}
+.banner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--blue-soft);border:1px solid #c9d7f5;border-radius:10px;padding:12px 14px;margin-bottom:16px}
+.layout{grid-template-columns:340px 1fr;align-items:start}
+@media (max-width:1150px){.layout{grid-template-columns:1fr}}
+.pg{border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:10px}
+.pg .top{display:flex;justify-content:space-between;gap:8px}
+.pg .row{display:flex;gap:6px;margin-top:8px;align-items:center;flex-wrap:wrap}
+.pg select{flex:1;min-width:150px}
+.rd{font-size:11px;color:var(--muted);font-family:Consolas,monospace;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+tr.click{cursor:pointer}
+tr.click:hover td{background:#f7f8fa}
+td select{font-size:13px;padding:4px 6px}
+.lines{font-size:12px;color:var(--muted)}
+/* drawer */
+.shade{position:fixed;inset:0;background:#0f172a55;display:none;z-index:9}
+.drawer{position:fixed;top:0;right:0;height:100vh;width:480px;max-width:100%;background:#fff;box-shadow:-8px 0 30px #0002;transform:translateX(100%);transition:transform .2s;z-index:10;overflow:auto;padding:20px}
+body.dr .shade{display:block}
+body.dr .drawer{transform:none}
+.drawer h3{margin:0 0 2px}
+.drawer table{table-layout:fixed}
+.drawer table td{padding:6px 4px}
+.drawer table td.num{width:124px}
+.drawer select{max-width:100%}
+.drawer td select{width:100%}
+.drawer td input{width:110px;text-align:right}
+.who{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 14px}
+.who label{border:1px solid var(--line);border-radius:20px;padding:3px 10px;cursor:pointer;user-select:none}
+.who input{margin-right:4px}
+.rem{display:flex;justify-content:space-between;padding:10px;border-radius:8px;background:var(--green-soft);color:var(--green);font-weight:600;margin:10px 0}
+.sec{display:none}.sec.on{display:block}
+.f{margin-bottom:10px}.f label{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}.f input,.f select{width:100%}
+</style>
+</head>
+<body>
+<div class="app">
+<nav class="side">
+  <div class="logo">Kan<b>ak</b></div>
+  <a href="index.html">Dashboard</a>
+  <a href="transactions.html" class="on">Transactions <span class="cnt">37</span></a>
+  <a href="import.html">Import</a>
+  <a href="accounts.html">Accounts</a>
+  <a href="people.html">People</a>
+  <a href="rules.html">Rules</a>
+  <a href="formats.html">Bank formats</a>
+</nav>
+<main>
+  <div class="demo">Demo · hardcoded data, nothing is saved · click the Truffles row to see the split editor</div>
+  <div class="head">
+    <div><h1>Transactions</h1><p>November 2026 · 214 transactions · 37 need a category</p></div>
+    <div class="act"><button class="btn" onclick="openDr('manual')">+ Manual entry</button></div>
+  </div>
+
+  <div class="filters">
+    <div class="tabs"><button class="on">All</button><button>Uncategorized (37)</button><button>Splits</button><button>Transfers</button></div>
+    <select><option>All accounts</option><option>HDFC Savings ••4821</option><option>ICICI Amazon Pay ••9012</option></select>
+    <select><option>Nov 2026</option><option>Oct 2026</option></select>
+    <input placeholder="Search payee, description, amount…" style="flex:1;min-width:200px">
+  </div>
+
+  <div class="banner">
+    <b>Possible transfer:</b>
+    <span>HDFC Savings <span class="neg">−₹18,450</span> on 05 Nov ↔ ICICI Amazon Pay <span class="pos">+₹18,450</span> on 05 Nov</span>
+    <span class="small mut">Same amount · same day · description mentions card ending 9012</span>
+    <span style="margin-left:auto;display:flex;gap:6px"><button class="btn sm">Not a transfer</button><button class="btn sm pri">Confirm transfer</button></span>
+  </div>
+
+  <div class="grid layout">
+    <div class="card">
+      <h2>Uncategorized, grouped by payee</h2>
+      <p class="small mut" style="margin-top:-6px">Categorize a group once. Tick “always” to make a rule for future imports.</p>
+      <div class="pg"><div class="top"><b>Ramesh Kirana Store</b><span class="mut">6 · ₹3,480</span></div>
+        <div class="row"><select><option>Food › Groceries (suggested)</option><option>Others › Misc</option></select><button class="btn sm pri">Apply to 6</button></div>
+        <label class="small"><input type="checkbox" checked> Always use this for Ramesh Kirana Store</label></div>
+      <div class="pg"><div class="top"><b>Sharma Tea</b><span class="mut">5 · ₹100</span></div>
+        <div class="row"><select><option>Choose category…</option><option>Food › Eating out</option></select><button class="btn sm">Apply to 5</button></div>
+        <label class="small"><input type="checkbox"> Always use this for Sharma Tea</label></div>
+      <div class="pg"><div class="top"><b>UPI 98xxxx4410</b><span class="mut">4 · ₹2,300</span></div>
+        <div class="row"><select><option>Choose category…</option><option>People › Rahul</option><option>People › + New person…</option></select><button class="btn sm">Apply to 4</button></div>
+        <label class="small"><input type="checkbox"> Remember this UPI ID as an alias</label></div>
+      <div class="pg"><div class="top"><b>Decathlon</b><span class="mut">2 · ₹3,598</span></div>
+        <div class="row"><select><option>Choose category…</option><option>Shopping › Clothing</option></select><button class="btn sm">Apply to 2</button></div></div>
+      <div class="small mut">+ 20 more payees with 1 transaction each</div>
+    </div>
+
+    <div class="card scroll" style="padding:6px">
+      <table>
+        <tr><th>Date</th><th>Account</th><th>Payee</th><th>Category</th><th class="num">Amount</th></tr>
+        <tr><td>25 Nov</td><td class="small">HDFC ••4821</td><td>Amazon<div class="rd">UPI-AMAZON PAY-AMAZONUPI@APL-…</div></td><td>Shopping › Online <span class="pill">rule</span></td><td class="num neg">−1,299.00</td></tr>
+        <tr><td>15 Nov</td><td class="small mut">— paid by Arjun</td><td>Groceries &amp; electricity<div class="rd">manual entry</div></td><td><span class="pill b">Split · 3</span><div class="lines">Groceries 1,200 · Electricity 1,300 · Arjun −2,500</div></td><td class="num mut">5,000.00</td></tr>
+        <tr><td>14 Nov</td><td class="small">HDFC ••4821</td><td>Sharma Tea<div class="rd">UPI-SHARMA TEA-Q12345@YBL-…</div></td><td><select><option>Uncategorized</option><option>Food › Eating out</option></select></td><td class="num neg">−20.00</td></tr>
+        <tr><td>12 Nov</td><td class="small">HDFC ••4821</td><td>Rahul<div class="rd">UPI-RAHUL KUMAR-RAHUL.K@OKAXIS-…</div></td><td>People › Rahul <span class="pill b">settlement</span></td><td class="num pos">+500.00</td></tr>
+        <tr><td>10 Nov</td><td class="small">HDFC ••4821</td><td>Indian Oil<div class="rd">POS 4xxxxx1234 INDIAN OIL COR…</div></td><td>Transport › Fuel <span class="pill">rule</span></td><td class="num neg">−2,000.00</td></tr>
+        <tr><td>09 Nov</td><td class="small mut">— paid by Rahul</td><td>Movie (PVR)<div class="rd">manual entry</div></td><td><span class="pill b">Split · 2</span><div class="lines">Movies 300 · Rahul −300</div></td><td class="num mut">900.00</td></tr>
+        <tr><td>06 Nov</td><td class="small">HDFC ••4821</td><td>Ramesh Kirana Store<div class="rd">UPI-RAMESH KIRANA STORE-PAYTMQR…</div></td><td><select><option>Uncategorized</option><option>Food › Groceries</option></select></td><td class="num neg">−640.00</td></tr>
+        <tr><td>05 Nov</td><td class="small">HDFC ••4821</td><td>ICICI card bill<div class="rd">IB BILLPAY DR-HDFCC9-ICICI CC 0000XX…</div></td><td><span class="pill y">Transfer?</span> → ICICI Amazon Pay</td><td class="num neg">−18,450.00</td></tr>
+        <tr><td>04 Nov</td><td class="small">HDFC ••4821</td><td>Arjun<div class="rd">UPI-ARJUN M-ARJUN.M@OKSBI-…</div></td><td>People › Arjun <span class="pill b">settlement</span></td><td class="num pos">+15,000.00</td></tr>
+        <tr><td>03 Nov</td><td class="small">HDFC ••4821</td><td>Suresh (landlord)<div class="rd">ACH D- SURESH LANDLORD-HDFC00000001</div></td><td><span class="pill b">Split · 2</span> <span class="pill">rule</span><div class="lines">Rent 15,000 · Arjun 15,000</div></td><td class="num neg">−30,000.00</td></tr>
+        <tr class="click" onclick="openDr('split')"><td>02 Nov</td><td class="small">ICICI ••9012</td><td>Truffles<div class="rd">TRUFFLES KORAMANGALA BANGALORE IN</div></td><td><span class="pill b">Split · 3</span><div class="lines">Eating out 400 · Rahul 400 · Priya 400</div></td><td class="num neg">−1,200.00</td></tr>
+        <tr><td>01 Nov</td><td class="small">HDFC ••4821</td><td>Acme Tech Pvt Ltd<div class="rd">NEFT CR-CITI0000002-ACME TECH PVT LTD-SALARY NOV</div></td><td>Income › Salary <span class="pill">rule</span></td><td class="num pos">+1,05,000.00</td></tr>
+        <tr><td>01 Nov</td><td class="small">HDFC ••4821</td><td>Swiggy<div class="rd">UPI-SWIGGY-SWIGGY8@YBL-…</div></td><td>Food › Eating out <span class="pill">rule</span></td><td class="num neg">−412.00</td></tr>
+      </table>
+    </div>
+  </div>
+</main>
+</div>
+
+<div class="shade" onclick="closeDr()"></div>
+<aside class="drawer">
+  <section class="sec" id="s-split">
+    <h3>Truffles</h3>
+    <div class="small mut">02 Nov 2026 · ICICI Amazon Pay ••9012 · from statement</div>
+    <div class="rd" style="margin:6px 0 14px">TRUFFLES KORAMANGALA BANGALORE IN</div>
+    <div style="font-size:24px;font-weight:650" class="neg">−₹1,200.00</div>
+    <p class="small mut">This is the amount that left your card. Split it into who it was really for.</p>
+    <b class="small">Split equally between</b>
+    <div class="who" id="who">
+      <label><input type="checkbox" value="me" checked>Me</label>
+      <label><input type="checkbox" value="Rahul" checked>Rahul</label>
+      <label><input type="checkbox" value="Priya" checked>Priya</label>
+      <label><input type="checkbox" value="Arjun">Arjun</label>
+    </div>
+    <table id="lines"></table>
+    <button class="btn sm" style="margin-top:6px">+ Add line</button>
+    <div class="rem"><span>Remaining to assign</span><span>₹0.00 ✓</span></div>
+    <p class="small mut">People lines go to that person's account: they now owe you. No money moved yet, so this does not change your income.</p>
+    <label class="small"><input type="checkbox"> Make a rule: always split “Truffles” like this</label>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn" onclick="closeDr()">Cancel</button><button class="btn pri" onclick="closeDr()">Save split</button></div>
+  </section>
+
+  <section class="sec" id="s-manual">
+    <h3>Manual entry</h3>
+    <p class="small mut">For things not on any statement: cash, or someone else paying for you.</p>
+    <div class="f"><label>Date</label><input type="date" value="2026-11-09"></div>
+    <div class="f"><label>Description</label><input value="Movie (PVR)"></div>
+    <div class="f"><label>Total amount ₹</label><input value="900.00"></div>
+    <div class="f"><label>Paid from</label><select><option>People › Rahul (he paid)</option><option>Cash in hand</option><option>HDFC Savings ••4821</option></select></div>
+    <b class="small">Who was it for</b>
+    <table style="margin-top:6px">
+      <tr><td><select style="width:100%"><option>Expenses › Entertainment › Movies (my share)</option></select></td><td class="num"><input value="300.00" style="width:100px;text-align:right"></td></tr>
+      <tr><td><select style="width:100%"><option>Rahul's own share (not tracked)</option></select></td><td class="num"><input value="600.00" style="width:100px;text-align:right"></td></tr>
+    </table>
+    <div class="rem"><span>Result</span><span>Rahul: you owe ₹300</span></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn" onclick="closeDr()">Cancel</button><button class="btn pri" onclick="closeDr()">Save</button></div>
+  </section>
+</aside>
+
+<script>
+function openDr(which){ document.querySelectorAll('.sec').forEach(s=>s.classList.toggle('on',s.id==='s-'+which)); document.body.classList.add('dr'); if(which==='split') renderLines(); }
+function closeDr(){ document.body.classList.remove('dr'); }
+const TOTAL=120000; // paise
+const acct = w => w==='me' ? 'Expenses › Food › Eating out (my share)' : 'People › '+w+' (owes you)';
+function renderLines(){
+  const who=[...document.querySelectorAll('#who input:checked')].map(i=>i.value);
+  const t=document.getElementById('lines'); t.innerHTML='';
+  if(!who.length) return;
+  const base=Math.floor(TOTAL/who.length), extra=TOTAL-base*who.length;
+  who.forEach((w,i)=>{
+    const amt=(base+(i===0?extra:0))/100;
+    t.insertAdjacentHTML('beforeend',`<tr><td><select><option>${acct(w)}</option></select></td><td class="num"><input value="${amt.toLocaleString('en-IN',{minimumFractionDigits:2})}"></td></tr>`);
+  });
+}
+document.querySelectorAll('#who input').forEach(i=>i.onchange=renderLines);
+</script>
+</body>
+</html>

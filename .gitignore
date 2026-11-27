@@ -1,0 +1,29 @@
+# Real statements must never be committed
+samples/
+*.xls
+*.xlsx
+*.csv
+*.pdf
+!backend/tests/fixtures/**
+
+# Local data
+*.db
+*.db-journal
+*.sqlite3
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node
+node_modules/
+frontend/dist/
+
+# Secrets / editor
+.env
+.env.*
+.vscode/
+.idea/
+*.tsbuildinfo

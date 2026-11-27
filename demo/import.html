@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kanak · Import</title>
+<style>
+:root{--bg:#f5f6f8;--panel:#fff;--ink:#1c2230;--muted:#6b7385;--line:#e4e7ec;--soft:#f0f2f5;--brand:#c8902a;--brand-ink:#7a5410;--brand-soft:#fbf2df;--green:#15803d;--green-soft:#e7f6ec;--red:#c0392b;--red-soft:#fdecea;--blue:#2457c5;--blue-soft:#e8eefb;--side:#141925}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+a{color:var(--blue)}
+.app{display:flex;min-height:100vh}
+.side{width:216px;flex-shrink:0;background:var(--side);color:#c3cad6;padding:18px 12px;position:sticky;top:0;height:100vh}
+.logo{font-size:20px;font-weight:700;color:#fff;padding:2px 10px 18px;letter-spacing:.5px}
+.logo b{color:var(--brand)}
+.side a{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:7px;color:inherit;text-decoration:none;margin-bottom:2px}
+.side a:hover{background:#1f2633}
+.side a.on{background:var(--brand);color:#231600;font-weight:600}
+.side .cnt{margin-left:auto;background:#2b3343;color:#fff;border-radius:10px;font-size:11px;padding:0 7px}
+.side a.on .cnt{background:#00000022;color:#231600}
+main{flex:1;min-width:0;padding:22px 30px 40px}
+.demo{background:var(--brand-soft);color:var(--brand-ink);border:1px dashed var(--brand);border-radius:8px;padding:6px 12px;font-size:12px;margin-bottom:18px}
+.head{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.head h1{font-size:22px;margin:0}
+.head p{margin:2px 0 0;color:var(--muted)}
+.head .act{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.card h2{font-size:15px;margin:0 0 12px}
+.grid{display:grid;gap:16px}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;color:var(--ink);padding:7px 12px;border-radius:7px;font:inherit;cursor:pointer;text-decoration:none}
+.btn:hover{background:var(--soft)}
+.btn.pri{background:var(--ink);border-color:var(--ink);color:#fff}
+.btn.sm{padding:3px 8px;font-size:12px}
+table{width:100%;border-collapse:collapse}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:600}
+tr:last-child td{border-bottom:0}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pos{color:var(--green)}.neg{color:var(--red)}.mut{color:var(--muted)}
+.pill{display:inline-block;padding:1px 8px;border-radius:20px;font-size:12px;background:var(--soft);color:var(--muted);white-space:nowrap}
+.pill.g{background:var(--green-soft);color:var(--green)}.pill.r{background:var(--red-soft);color:var(--red)}.pill.b{background:var(--blue-soft);color:var(--blue)}.pill.y{background:var(--brand-soft);color:var(--brand-ink)}
+select,input{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink)}
+.small{font-size:12px}
+.scroll{overflow-x:auto}
+@media (max-width:860px){.app{flex-direction:column}.side{width:auto;height:auto;position:static;display:flex;overflow-x:auto;padding:10px;gap:4px}.logo{padding:6px 10px}.side a{white-space:nowrap}main{padding:16px}}
+
+/* page */
+.steps{display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap}
+.step{display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:8px;background:#fff;border:1px solid var(--line);cursor:pointer;color:var(--muted)}
+.step b{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--soft);font-size:12px}
+.step.on{border-color:var(--ink);color:var(--ink);font-weight:600}
+.step.on b{background:var(--ink);color:#fff}
+.step.done b{background:var(--green);color:#fff}
+.panel{display:none}.panel.on{display:block}
+.drop{border:2px dashed var(--line);border-radius:10px;padding:28px;text-align:center;color:var(--muted);margin:12px 0}
+.file{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.ficon{width:36px;height:42px;border-radius:5px;background:#1d6f42;color:#fff;font-size:11px;font-weight:700;display:grid;place-items:center}
+.foot{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.match{display:flex;gap:14px;align-items:flex-start;background:var(--green-soft);border:1px solid #bfe5cb;border-radius:10px;padding:14px}
+.check{list-style:none;padding:0;margin:10px 0 0}
+.check li{margin:5px 0}
+.check li::before{content:"✓";color:var(--green);font-weight:700;margin-right:8px}
+/* raw grid */
+.raw{font-family:Consolas,"Cascadia Mono",monospace;font-size:12px;min-width:900px}
+.raw td,.raw th{border:1px solid var(--line);padding:4px 7px;white-space:nowrap}
+.raw .rn{background:var(--soft);color:var(--muted);text-align:right;width:36px}
+.raw tr.meta td:not(.rn){background:#f4f4f5;color:#9aa0ab}
+.raw tr.hdr td:not(.rn){background:var(--brand-soft);font-weight:700;color:var(--brand-ink)}
+.raw tr.data td:not(.rn){background:#fff}
+.raw tr.skip td:not(.rn){background:#fafafa;color:#b4b8c0;text-decoration:line-through}
+.raw tr.map td{background:#fff;border-color:#fff;padding:0 2px 6px}
+.raw tr.map select{font-size:12px;padding:3px 4px;width:100%;font-family:inherit}
+.raw tr.map select.set{border-color:var(--blue);background:var(--blue-soft);color:var(--blue);font-weight:600}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;margin:0 0 10px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:5px;border:1px solid var(--line)}
+.cfg{grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin-top:14px}
+.cfg .f label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+.cfg .f select,.cfg .f input{width:100%}
+.tiles{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-bottom:16px}
+.tile .v{font-size:24px;font-weight:650}
+.tile .l{font-size:12px;color:var(--muted)}
+.ok{color:var(--green);font-weight:700}
+tr.dup td{color:#9aa0ab}
+.raw-desc{font-size:11px;color:var(--muted);font-family:Consolas,monospace}
+</style>
+</head>
+<body>
+<div class="app">
+<nav class="side">
+  <div class="logo">Kan<b>ak</b></div>
+  <a href="index.html">Dashboard</a>
+  <a href="transactions.html">Transactions <span class="cnt">37</span></a>
+  <a href="import.html" class="on">Import</a>
+  <a href="accounts.html">Accounts</a>
+  <a href="people.html">People</a>
+  <a href="rules.html">Rules</a>
+  <a href="formats.html">Bank formats</a>
+</nav>
+<main>
+  <div class="demo">Demo · hardcoded data, nothing is saved · click the steps to move between them</div>
+  <div class="head"><div><h1>Import statement</h1><p>CSV, XLS or XLSX · one account at a time</p></div></div>
+
+  <div class="steps">
+    <div class="step on" data-s="0"><b>1</b>Upload</div>
+    <div class="step" data-s="1"><b>2</b>Detect format</div>
+    <div class="step" data-s="2"><b>3</b>Map columns</div>
+    <div class="step" data-s="3"><b>4</b>Review &amp; import</div>
+  </div>
+
+  <!-- STEP 1 -->
+  <section class="panel card on">
+    <h2>Which account is this statement for?</h2>
+    <select style="min-width:320px"><option>HDFC Savings ••4821 (Assets › Bank accounts)</option><option>SBI Salary ••0937</option><option>ICICI Amazon Pay ••9012</option><option>Axis Ace ••3345</option><option>+ Create a new account…</option></select>
+    <div class="drop">Drop a .csv, .xls or .xlsx file here, or <a href="#">browse</a></div>
+    <div class="file">
+      <div class="ficon">XLS</div>
+      <div style="flex:1"><b>Acct_Statement_XXXXXXXX4821_25112026.xls</b><div class="small mut">48 KB · 1 sheet (“Sheet1”) · 172 rows × 7 columns</div></div>
+      <span class="pill g">Uploaded</span>
+    </div>
+    <div class="foot"><button class="btn pri" onclick="go(1)">Next: detect format →</button></div>
+  </section>
+
+  <!-- STEP 2 -->
+  <section class="panel card">
+    <h2>Format detection</h2>
+    <div class="match">
+      <div style="font-size:26px">✓</div>
+      <div>
+        <b>Matched: HDFC Bank · Savings account (XLS)</b> <span class="pill">Built-in</span> <span class="pill">v2</span>
+        <ul class="check small">
+          <li>Header row found at <b>row 21</b> (rows 1–20 are bank info and will be ignored)</li>
+          <li>All 7 header names match: Date · Narration · Chq./Ref.No. · Value Dt · Withdrawal Amt. · Deposit Amt. · Closing Balance</li>
+          <li>Account number in the file ends in <b>4821</b>, same as the selected account</li>
+          <li>Statement period read from the file: <b>01/11/2026 to 25/11/2026</b></li>
+        </ul>
+      </div>
+    </div>
+    <p class="small mut">If nothing matched, you would go straight to the mapping step, and could save the result as a new custom format.</p>
+    <div class="foot">
+      <button class="btn" onclick="go(2)">Check / edit the mapping</button>
+      <button class="btn pri" onclick="go(3)">Use this format →</button>
+    </div>
+  </section>
+
+  <!-- STEP 3 -->
+  <section class="panel card">
+    <h2>Map columns</h2>
+    <p class="small mut" style="margin-top:-6px">Click a row to mark it as the header. Pick a field above each column. Parsed values update live.</p>
+    <div class="legend">
+      <span><i style="background:#f4f4f5"></i>Ignored (bank info above header)</span>
+      <span><i style="background:var(--brand-soft)"></i>Header row</span>
+      <span><i style="background:#fff"></i>Transaction rows</span>
+      <span><i style="background:#fafafa"></i><s>Skipped (no valid date / after stop text)</s></span>
+    </div>
+    <div class="scroll">
+    <table class="raw">
+      <tr class="map"><td></td>
+        <td><select class="set"><option>Date</option></select></td>
+        <td><select class="set"><option>Description</option></select></td>
+        <td><select class="set"><option>Reference no.</option></select></td>
+        <td><select><option>— ignore —</option><option>Value date</option></select></td>
+        <td><select class="set"><option>Debit (money out)</option></select></td>
+        <td><select class="set"><option>Credit (money in)</option></select></td>
+        <td><select class="set"><option>Balance</option></select></td>
+      </tr>
+      <tr class="meta"><td class="rn">1</td><td colspan="7">HDFC BANK Ltd.</td></tr>
+      <tr class="meta"><td class="rn">2</td><td colspan="7">Page No .: 1</td></tr>
+      <tr class="meta"><td class="rn">3</td><td colspan="4">ACCOUNT HOLDER NAME</td><td colspan="3">Account Branch : SAMPLE BRANCH</td></tr>
+      <tr class="meta"><td class="rn">4</td><td colspan="4">ADDRESS LINE 1</td><td colspan="3">City : MUMBAI</td></tr>
+      <tr class="meta"><td class="rn">…</td><td colspan="7">… 12 more rows of address, IFSC, MICR, nomination …</td></tr>
+      <tr class="meta"><td class="rn">17</td><td colspan="4">Account No : XXXXXXXX4821</td><td colspan="3">A/C Open Date : 14/03/2019</td></tr>
+      <tr class="meta"><td class="rn">18</td><td colspan="4">Statement From : 01/11/2026 To : 25/11/2026</td><td colspan="3"></td></tr>
+      <tr class="meta"><td class="rn">19</td><td colspan="7"></td></tr>
+      <tr class="meta"><td class="rn">20</td><td colspan="7">********</td></tr>
+      <tr class="hdr"><td class="rn">21</td><td>Date</td><td>Narration</td><td>Chq./Ref.No.</td><td>Value Dt</td><td>Withdrawal Amt.</td><td>Deposit Amt.</td><td>Closing Balance</td></tr>
+      <tr class="skip"><td class="rn">22</td><td>********</td><td>********</td><td>********</td><td>********</td><td>********</td><td>********</td><td>********</td></tr>
+      <tr class="data"><td class="rn">23</td><td>01/11/26</td><td>UPI-SWIGGY-SWIGGY8@YBL-YESB0YBLUPI-430512398765-PAYMENT</td><td>0000430512398765</td><td>01/11/26</td><td>412.00</td><td></td><td>1,51,998.00</td></tr>
+      <tr class="data"><td class="rn">24</td><td>01/11/26</td><td>NEFT CR-CITI0000002-ACME TECH PVT LTD-SALARY NOV</td><td>CITIN26305123456</td><td>01/11/26</td><td></td><td>1,05,000.00</td><td>2,56,998.00</td></tr>
+      <tr class="data"><td class="rn">25</td><td>03/11/26</td><td>ACH D- SURESH LANDLORD-HDFC00000001</td><td>0000000000123987</td><td>03/11/26</td><td>30,000.00</td><td></td><td>2,26,998.00</td></tr>
+      <tr class="data"><td class="rn">26</td><td>05/11/26</td><td>IB BILLPAY DR-HDFCC9-ICICI CC 0000XXXXXXXX9012</td><td>000000000045678</td><td>05/11/26</td><td>18,450.00</td><td></td><td>2,08,548.00</td></tr>
+      <tr class="data"><td class="rn">27</td><td>06/11/26</td><td>UPI-RAMESH KIRANA STORE-PAYTMQR28100@PAYTM-</td><td>0000431012345678</td><td>06/11/26</td><td>640.00</td><td></td><td>2,07,908.00</td></tr>
+      <tr class="data"><td class="rn">…</td><td colspan="7" class="mut">… 137 more transaction rows …</td></tr>
+      <tr class="skip"><td class="rn">165</td><td colspan="7">STATEMENT SUMMARY :-</td></tr>
+      <tr class="skip"><td class="rn">166</td><td>Opening Balance</td><td>Dr Count</td><td>Cr Count</td><td>Debits</td><td>Credits</td><td colspan="2">Closing Bal</td></tr>
+      <tr class="skip"><td class="rn">167</td><td>1,52,410.00</td><td>96</td><td>46</td><td>1,24,310.00</td><td>1,56,150.00</td><td colspan="2">1,84,250.00</td></tr>
+      <tr class="skip"><td class="rn">…</td><td colspan="7">Generated On: 25-Nov-2026 · legends · disclaimer text …</td></tr>
+    </table>
+    </div>
+
+    <div class="grid cfg">
+      <div class="f"><label>Header row</label><input value="Row whose cells read: Date, Narration, …"></div>
+      <div class="f"><label>Date format</label><select><option>DD/MM/YY (01/11/26 → 1 Nov 2026)</option><option>DD/MM/YYYY</option><option>DD-MMM-YYYY</option></select></div>
+      <div class="f"><label>Amount style</label><select><option>Separate debit &amp; credit columns</option><option>One amount column + Dr/Cr column</option><option>One signed amount column</option><option>Amount with “Dr”/“Cr” suffix</option></select></div>
+      <div class="f"><label>A row is a transaction when</label><select><option>Date parses AND (debit or credit) has a number</option></select></div>
+      <div class="f"><label>Stop reading at the row containing</label><input value="STATEMENT SUMMARY"></div>
+      <div class="f"><label>Read from bank info (optional)</label><select><option>Account no. · period · opening / closing balance</option></select></div>
+      <div class="f"><label>Duplicate check key</label><select><option>Date + amount + balance after (has running balance)</option><option>Date + amount + description + ref no.</option></select></div>
+      <div class="f"><label>Save as</label><input value="HDFC Bank · Savings (XLS) v2"></div>
+    </div>
+    <div class="foot"><button class="btn" onclick="go(1)">← Back</button><button class="btn pri" onclick="go(3)">Next: review →</button></div>
+  </section>
+
+  <!-- STEP 4 -->
+  <section class="panel">
+    <div class="grid tiles">
+      <div class="card tile"><div class="v">142</div><div class="l">transaction rows found</div></div>
+      <div class="card tile"><div class="v pos">118</div><div class="l">new, will be imported</div></div>
+      <div class="card tile"><div class="v mut">24</div><div class="l">already imported · skipped<br>(01–08 Nov, from your Oct–Nov upload)</div></div>
+      <div class="card tile"><div class="v">0</div><div class="l">conflicts to check</div></div>
+      <div class="card tile"><div class="v">96</div><div class="l">auto-categorized by rules · 22 left for review</div></div>
+    </div>
+
+    <div class="card" style="margin-bottom:16px">
+      <h2>Checks</h2>
+      <table>
+        <tr><td><span class="ok">✓</span> Statement total</td><td>Opening ₹1,52,410.00 + credits ₹1,56,150.00 − debits ₹1,24,310.00 = <b>₹1,84,250.00</b>, matches closing balance in the file</td></tr>
+        <tr><td><span class="ok">✓</span> Row-by-row balance</td><td>All 142 rows: previous balance + credit − debit = balance in that row</td></tr>
+        <tr><td><span class="ok">✓</span> Continuity</td><td>Your last HDFC import ended 08/11/2026 at ₹1,61,905.20. This file has the same balance on that date, so no gap and no missing rows.</td></tr>
+      </table>
+    </div>
+
+    <div class="card scroll">
+      <h2>Preview</h2>
+      <table>
+        <tr><th>Status</th><th>Date</th><th>Description</th><th>Category (from rules)</th><th class="num">Amount</th><th class="num">Balance</th></tr>
+        <tr class="dup"><td><span class="pill">Already imported</span></td><td>01 Nov</td><td>Swiggy<div class="raw-desc">UPI-SWIGGY-SWIGGY8@YBL-…</div></td><td>Food › Eating out</td><td class="num">−412.00</td><td class="num">1,51,998.00</td></tr>
+        <tr class="dup"><td><span class="pill">Already imported</span></td><td>01 Nov</td><td>Acme Tech Pvt Ltd<div class="raw-desc">NEFT CR-CITI0000002-ACME TECH…</div></td><td>Income › Salary</td><td class="num">+1,05,000.00</td><td class="num">2,56,998.00</td></tr>
+        <tr class="dup"><td colspan="6" class="small">… 22 more already-imported rows hidden · <a href="#">show</a></td></tr>
+        <tr><td><span class="pill g">New</span></td><td>09 Nov</td><td>Ramesh Kirana Store<div class="raw-desc">UPI-RAMESH KIRANA STORE-PAYTMQR…</div></td><td><span class="pill y">Uncategorized</span></td><td class="num neg">−385.00</td><td class="num">1,61,520.20</td></tr>
+        <tr><td><span class="pill g">New</span></td><td>10 Nov</td><td>Indian Oil<div class="raw-desc">POS 4xxxxx1234 INDIAN OIL COR…</div></td><td>Transport › Fuel</td><td class="num neg">−2,000.00</td><td class="num">1,59,520.20</td></tr>
+        <tr><td><span class="pill g">New</span></td><td>12 Nov</td><td>Rahul<div class="raw-desc">UPI-RAHUL KUMAR-RAHUL.K@OKAXIS-…</div></td><td>People › Rahul <span class="pill b">settlement</span></td><td class="num pos">+500.00</td><td class="num">1,60,020.20</td></tr>
+        <tr><td><span class="pill g">New</span></td><td>14 Nov</td><td>Tea stall<div class="raw-desc">UPI-SHARMA TEA-Q12345@YBL-…</div></td><td><span class="pill y">Uncategorized</span></td><td class="num neg">−20.00</td><td class="num">1,60,000.20</td></tr>
+        <tr><td><span class="pill g">New</span></td><td>14 Nov</td><td>Tea stall <span class="pill">2nd identical row today, kept</span><div class="raw-desc">UPI-SHARMA TEA-Q12345@YBL-…</div></td><td><span class="pill y">Uncategorized</span></td><td class="num neg">−20.00</td><td class="num">1,59,980.20</td></tr>
+        <tr><td colspan="6" class="small mut">… 112 more new rows</td></tr>
+      </table>
+      <div class="foot"><button class="btn" onclick="go(2)">← Back to mapping</button><a class="btn pri" href="transactions.html">Import 118 transactions</a></div>
+    </div>
+  </section>
+</main>
+</div>
+<script>
+const steps=[...document.querySelectorAll('.step')], panels=[...document.querySelectorAll('.panel')];
+function go(i){ steps.forEach((s,k)=>{s.classList.toggle('on',k===i);s.classList.toggle('done',k<i)}); panels.forEach((p,k)=>p.classList.toggle('on',k===i)); window.scrollTo(0,0); }
+steps.forEach((s,k)=>s.onclick=()=>go(k));
+</script>
+</body>
+</html>

@@ -1,0 +1,129 @@
+import { useEffect, useState } from "react";
+import { del, get, invalidateAccounts, notifyChanged, post } from "../api";
+import { Drawer, ErrorBox, Modal, useAsync } from "../components/common";
+import { ManualEntry } from "../components/LinesEditor";
+import { fdate, inr } from "../format";
+
+const COLORS = ["#2563eb", "#db2777", "#059669", "#8b5cf6", "#d97706", "#0891b2", "#dc2626", "#4f46e5"];
+const color = (id: number) => COLORS[id % COLORS.length];
+
+function Status({ b }: { b: number }) {
+  return b > 0 ? <span className="pos">owes you</span> : b < 0 ? <span className="neg">you owe</span> : <span className="mut">settled</span>;
+}
+
+export default function People() {
+  const { data: people, error, reload } = useAsync(() => get("/people"), []);
+  const [sel, setSel] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [entry, setEntry] = useState(false);
+
+  useEffect(() => { if (people && !sel && people.length) setSel(people[0].id); }, [people, sel]);
+  const active = (people ?? []).filter((p: any) => !p.archived);
+  const owed = active.filter((p: any) => p.balance > 0).reduce((s: number, p: any) => s + p.balance, 0);
+  const owe = -active.filter((p: any) => p.balance < 0).reduce((s: number, p: any) => s + p.balance, 0);
+  const person = active.find((p: any) => p.id === sel);
+
+  return (
+    <>
+      <div className="head">
+        <div><h1>People</h1><p>One account per person. The balance can go either way.</p></div>
+        <div className="act"><button className="btn" onClick={() => setEntry(true)}>+ Shared expense / loan</button><button className="btn pri" onClick={() => setAdding(true)}>+ Add person</button></div>
+      </div>
+      <ErrorBox error={error} />
+      <div className="grid tiles" style={{ marginBottom: 16 }}>
+        <div className="card tile"><div className="v pos">{inr(owed)}</div><div className="l">owed to you · {active.filter((p: any) => p.balance > 0).length} people</div></div>
+        <div className="card tile"><div className="v neg">{inr(owe)}</div><div className="l">you owe · {active.filter((p: any) => p.balance < 0).length} people</div></div>
+        <div className="card tile"><div className="v">{inr(owed - owe)}</div><div className="l">net in your favour</div></div>
+      </div>
+      {active.length === 0 ? (
+        <div className="card empty">No people yet. Add the friends and family you lend to, borrow from, or split bills with.</div>
+      ) : (
+        <div className="grid" style={{ gridTemplateColumns: "300px 1fr", alignItems: "start" }}>
+          <div className="card" style={{ padding: 8 }}>
+            {active.map((p: any) => (
+              <div key={p.id} className={`person${p.id === sel ? " on" : ""}`} onClick={() => setSel(p.id)}>
+                <div className="av" style={{ background: color(p.id) }}>{p.name[0]}</div>
+                <div style={{ flex: 1 }}>{p.name}<div className="small mut">{p.entries} entries</div></div>
+                <div style={{ textAlign: "right", fontWeight: 600 }} className={p.balance > 0 ? "pos" : p.balance < 0 ? "neg" : ""}>
+                  {inr(Math.abs(p.balance))}<div className="small" style={{ fontWeight: 400 }}><Status b={p.balance} /></div></div>
+              </div>
+            ))}
+          </div>
+          {person && <PersonDetail person={person} onChange={() => { reload(); notifyChanged(); }} />}
+        </div>
+      )}
+      {adding && <AddPerson onClose={() => setAdding(false)} onDone={(id) => { setAdding(false); invalidateAccounts(); reload(); setSel(id); }} />}
+      {entry && (
+        <Drawer onClose={() => setEntry(false)}>
+          <h3>Shared expense or loan</h3>
+          <p className="small mut">Examples: <b>Rahul paid ₹900 for a movie, your share ₹300</b>: paid by People › Rahul, total 900, lines Entertainment 300 + Rahul 600.
+            <br /><b>You lent ₹2,000 in cash</b>: paid by Cash in hand, total 2000, line People › Rahul 2000.</p>
+          <ManualEntry onSaved={() => { setEntry(false); reload(); notifyChanged(); }} />
+        </Drawer>
+      )}
+    </>
+  );
+}
+
+function PersonDetail({ person, onChange }: { person: any; onChange: () => void }) {
+  const { data: hist } = useAsync(() => get(`/people/${person.id}/history`), [person.id, person.balance, person.entries]);
+  const [alias, setAlias] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  async function addAlias() {
+    if (!alias.trim()) return;
+    try { await post(`/people/${person.id}/aliases`, { text: alias }); setAlias(""); onChange(); } catch (e: any) { setError(e.message); }
+  }
+  return (
+    <div className="card">
+      <div className="row">
+        <div className="av" style={{ background: color(person.id), width: 48, height: 48, fontSize: 20 }}>{person.name[0]}</div>
+        <div><h2 style={{ margin: 0 }}>{person.name}</h2><div className="small mut">Assets › People</div></div>
+        <span className="spacer" />
+        <div style={{ textAlign: "right" }}><div style={{ fontSize: 28, fontWeight: 700 }} className={person.balance > 0 ? "pos" : person.balance < 0 ? "neg" : ""}>{inr(Math.abs(person.balance))}</div><Status b={person.balance} /></div>
+      </div>
+      <div className="scroll" style={{ marginTop: 14 }}>
+        <table>
+          <thead><tr><th>Date</th><th>What</th><th>Via</th><th className="num">Change</th><th className="num">Balance</th></tr></thead>
+          <tbody>
+            {(hist ?? []).map((h: any, i: number) => (
+              <tr key={i}><td style={{ whiteSpace: "nowrap" }}>{fdate(h.date, true)}</td><td>{h.description}{h.total !== null && <div className="small mut">total {inr(Math.abs(h.total))}</div>}</td>
+                <td className="small mut">{h.via}</td><td className={`num ${h.amount > 0 ? "pos" : "neg"}`}>{inr(h.amount, { sign: true })}</td><td className="num"><b>{inr(h.balance)}</b></td></tr>
+            ))}
+            {hist && hist.length === 0 && <tr><td colSpan={5} className="mut">No entries yet.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      <p className="small mut"><span className="pos">+</span> means they owe you more (you paid for them, or lent). <span className="neg">−</span> means they paid you back, or paid for you.</p>
+      <h2 style={{ marginTop: 18 }}>Matching names &amp; UPI IDs</h2>
+      <p className="small mut" style={{ marginTop: -6 }}>Bank lines with these names or UPI IDs go to {person.name} automatically, including past ones.</p>
+      <div>
+        {person.aliases.map((a: any) => <span className="alias" key={a.id}>{a.key.toLowerCase()} <button title="Remove" onClick={() => del(`/aliases/${a.id}`).then(onChange)}>×</button></span>)}
+      </div>
+      <div className="row" style={{ marginTop: 6 }}>
+        <input value={alias} onChange={(e) => setAlias(e.target.value)} placeholder="e.g. rahul.k@okaxis or RAHUL KUMAR" style={{ flex: 1 }} onKeyDown={(e) => e.key === "Enter" && addAlias()} />
+        <button className="btn" onClick={addAlias}>+ Add alias</button>
+      </div>
+      <ErrorBox error={error} />
+    </div>
+  );
+}
+
+function AddPerson({ onClose, onDone }: { onClose: () => void; onDone: (id: number) => void }) {
+  const [name, setName] = useState("");
+  const [aliases, setAliases] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  async function save() {
+    try {
+      const r = await post("/people", { name, aliases: aliases.split(",").map((s) => s.trim()).filter(Boolean) });
+      onDone(r.id);
+    } catch (e: any) { setError(e.message); }
+  }
+  return (
+    <Modal title="Add person" onClose={onClose}>
+      <div className="f"><label>Name</label><input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></div>
+      <div className="f"><label>UPI IDs or bank names (optional, comma separated)</label><input value={aliases} onChange={(e) => setAliases(e.target.value)} placeholder="rahul.k@okaxis, RAHUL KUMAR" /></div>
+      <ErrorBox error={error} />
+      <div className="foot"><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" disabled={!name.trim()} onClick={save}>Add</button></div>
+    </Modal>
+  );
+}

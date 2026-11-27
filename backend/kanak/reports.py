@@ -1,0 +1,201 @@
+"""Read models for the dashboard, account tree and people pages."""
+from datetime import date, timedelta
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from . import ledger
+from .models import STATEMENT_KINDS, Account, ImportBatch, Line, Transaction
+from .seed import system_account
+
+
+def month_bounds(ym: str | None) -> tuple[date, date]:
+    if ym:
+        y, m = (int(x) for x in ym.split("-"))
+        start = date(y, m, 1)
+    else:
+        start = date.today().replace(day=1)
+    end = (start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    return start, end
+
+
+def _shift_month(d: date, n: int) -> date:
+    y, m = divmod(d.month - 1 + n, 12)
+    return date(d.year + y, m + 1, 1)
+
+
+def account_tree(s: Session, month: str | None = None, include_archived: bool = False) -> list[dict]:
+    accounts = list(s.scalars(select(Account).order_by(Account.sort_order, Account.id)))
+    bal = ledger.balances(s)
+    start, end = month_bounds(month)
+    act = ledger.balances(s, start=start, end=end, include_opening=False)
+    last_import = {acc_id: (pf, pt) for acc_id, pf, pt in s.execute(
+        select(ImportBatch.account_id, func.min(ImportBatch.period_from), func.max(ImportBatch.period_to))
+        .where(ImportBatch.status == "committed").group_by(ImportBatch.account_id))}
+    nodes = {a.id: {
+        "id": a.id, "name": a.name, "parent_id": a.parent_id, "root_type": a.root_type, "kind": a.kind,
+        "is_group": a.is_group, "system": a.system, "archived": a.archived, "last4": a.last4,
+        "opening_balance": a.opening_balance, "opening_date": a.opening_date.isoformat() if a.opening_date else None,
+        "balance": ledger.natural(a.root_type, bal.get(a.id, 0)),
+        "activity": ledger.natural(a.root_type, act.get(a.id, 0)),
+        "imported_to": last_import.get(a.id, (None, None))[1].isoformat() if last_import.get(a.id, (None, None))[1] else None,
+        "children": [],
+    } for a in accounts if include_archived or not a.archived}
+    roots = []
+    for n in nodes.values():
+        if n["parent_id"] in nodes:
+            nodes[n["parent_id"]]["children"].append(n)
+        elif n["parent_id"] is None:
+            roots.append(n)
+
+    def roll(n):
+        for c in n["children"]:
+            roll(c)
+        if n["is_group"]:
+            n["balance"] = sum(c["balance"] for c in n["children"])
+            n["activity"] = sum(c["activity"] for c in n["children"])
+    for r in roots:
+        roll(r)
+    return roots
+
+
+def _sum_by_root(s: Session, start: date, end: date) -> dict[str, int]:
+    q = (select(Account.root_type, func.sum(Line.amount)).join(Line, Line.account_id == Account.id)
+         .join(Transaction, Transaction.id == Line.transaction_id)
+         .where(Transaction.date >= start, Transaction.date <= end).group_by(Account.root_type))
+    return {rt: int(v or 0) for rt, v in s.execute(q)}
+
+
+def dashboard(s: Session, month: str | None = None) -> dict:
+    if not month:  # default to the latest month that has data, so a fresh import isn't hidden
+        last = s.scalar(select(func.max(Transaction.date)))
+        if last and last < date.today().replace(day=1):
+            month = last.strftime("%Y-%m")
+    start, end = month_bounds(month)
+    uncat = system_account(s, "Uncategorized").id
+    accounts = {a.id: a for a in s.scalars(select(Account))}
+    bal = ledger.balances(s)
+
+    def uncat_flow(a: date, b: date) -> tuple[int, int]:
+        q = (select(Line.amount).join(Transaction, Transaction.id == Line.transaction_id)
+             .where(Line.account_id == uncat, Transaction.date >= a, Transaction.date <= b))
+        vals = list(s.scalars(q))
+        return -sum(v for v in vals if v < 0), sum(v for v in vals if v > 0)  # (in, out)
+
+    series = []
+    for i in range(5, -1, -1):
+        m0 = _shift_month(start, -i)
+        m1 = _shift_month(m0, 1) - timedelta(days=1)
+        by = _sum_by_root(s, m0, m1)
+        u_in, u_out = uncat_flow(m0, m1)
+        series.append({"month": m0.strftime("%Y-%m"), "label": m0.strftime("%b"),
+                       "income": -by.get("income", 0), "expense": by.get("expense", 0),
+                       "uncategorized_in": u_in, "uncategorized_out": u_out})
+    cur = series[-1]
+
+    # Spending by top-level expense group
+    exp_root = next(a for a in accounts.values() if a.parent_id is None and a.root_type == "expense")
+    top_of = {}
+    for a in accounts.values():
+        x = a
+        while x.parent_id and x.parent_id != exp_root.id:
+            x = accounts[x.parent_id]
+        if a.root_type == "expense" and a.id != exp_root.id:
+            top_of[a.id] = x.id
+    act = ledger.balances(s, start=start, end=end, include_opening=False)
+    by_group: dict[int, int] = {}
+    for acc_id, amt in act.items():
+        if acc_id in top_of:
+            by_group[top_of[acc_id]] = by_group.get(top_of[acc_id], 0) + amt
+    spending = sorted(({"account_id": k, "name": accounts[k].name, "amount": v} for k, v in by_group.items() if v), key=lambda x: -x["amount"])
+
+    net_worth = sum(v for k, v in bal.items() if accounts[k].root_type in ("asset", "liability"))
+    people = [(a, bal.get(a.id, 0)) for a in accounts.values() if a.kind == "person" and not a.archived]
+    owed_to_you = sum(v for _, v in people if v > 0)
+    you_owe = -sum(v for _, v in people if v < 0)
+    to_review = s.scalar(select(func.count()).select_from(Transaction).where(Transaction.status.in_(("uncategorized", "transfer_pending"))))
+
+    statement_accounts = [a for a in accounts.values() if a.kind in STATEMENT_KINDS + ("cash",) and not a.archived and not a.is_group]
+    acc_rows = []
+    for a in statement_accounts:
+        last = s.scalars(select(ImportBatch).where(ImportBatch.account_id == a.id, ImportBatch.status == "committed")
+                         .order_by(ImportBatch.period_to.desc())).first()
+        acc_rows.append({"id": a.id, "name": a.name, "kind": a.kind, "last4": a.last4,
+                         "group": accounts[a.parent_id].name if a.parent_id else "",
+                         "balance": bal.get(a.id, 0),
+                         "imported_to": last.period_to.isoformat() if last and last.period_to else None})
+    return {
+        "month": start.strftime("%Y-%m"), "month_label": start.strftime("%B %Y"),
+        "net_worth": net_worth, "income": cur["income"], "expense": cur["expense"],
+        "uncategorized_in": cur["uncategorized_in"], "uncategorized_out": cur["uncategorized_out"],
+        "owed_to_you": owed_to_you, "you_owe": you_owe, "people_net": owed_to_you - you_owe,
+        "to_review": to_review, "series": series, "spending": spending, "accounts": acc_rows,
+        "health": health(s, accounts, bal),
+    }
+
+
+def health(s: Session, accounts: dict, bal: dict) -> list[dict]:
+    items = []
+    batches = list(s.scalars(select(ImportBatch).where(ImportBatch.status == "committed").order_by(ImportBatch.account_id, ImportBatch.period_from)))
+    by_acc: dict[int, list[ImportBatch]] = {}
+    for b in batches:
+        by_acc.setdefault(b.account_id, []).append(b)
+    today = date.today()
+    for acc_id, bs in by_acc.items():
+        name = accounts[acc_id].name
+        covered_to = None
+        for b in bs:
+            if covered_to and b.period_from and b.period_from > covered_to + timedelta(days=1):
+                items.append({"level": "bad", "title": f"{name}: statements missing",
+                              "detail": f"Nothing imported between {covered_to:%d %b %Y} and {b.period_from:%d %b %Y}."})
+            if b.period_to:
+                covered_to = max(covered_to, b.period_to) if covered_to else b.period_to
+        if covered_to and (today - covered_to).days > 35:
+            items.append({"level": "warn", "title": f"{name}: no recent statement",
+                          "detail": f"Last import ends {covered_to:%d %b %Y}."})
+        failed = [c["label"] for b in bs for c in (b.checks or []) if c["status"] == "fail"]
+        if failed:
+            items.append({"level": "bad", "title": f"{name}: {len(failed)} failed check(s) in imports", "detail": ", ".join(sorted(set(failed)))})
+        last = s.scalars(select(Transaction).where(Transaction.source_account_id == acc_id, Transaction.statement_balance.is_not(None))
+                         .order_by(Transaction.date.desc(), Transaction.seq.desc(), Transaction.id.desc())).first()
+        if last is not None:
+            ledger_bal = bal.get(acc_id, 0)
+            if ledger_bal != last.statement_balance:
+                items.append({"level": "warn", "title": f"{name}: ledger and statement balance differ",
+                              "detail": f"Statement says {last.statement_balance / 100:,.2f}, ledger says {ledger_bal / 100:,.2f}. "
+                                        "Check the opening balance or a missing statement."})
+            elif not failed:
+                items.append({"level": "ok", "title": f"{name}: balances agree",
+                              "detail": f"Ledger matches the last statement balance on {last.date:%d %b %Y}."})
+    pending = s.scalar(select(func.count()).select_from(Transaction).where(Transaction.status == "transfer_pending"))
+    if pending:
+        items.append({"level": "warn", "title": f"{pending} transfer(s) need an account",
+                      "detail": "Rules spotted card payments or transfers; pick which account they went to."})
+    order = {"bad": 0, "warn": 1, "ok": 2}
+    return sorted(items, key=lambda i: order[i["level"]])
+
+
+def people(s: Session) -> list[dict]:
+    bal = ledger.balances(s)
+    rows = []
+    for a in s.scalars(select(Account).where(Account.kind == "person").order_by(Account.name)):
+        n = s.scalar(select(func.count()).select_from(Line).where(Line.account_id == a.id))
+        rows.append({"id": a.id, "name": a.name, "archived": a.archived, "balance": bal.get(a.id, 0), "entries": n})
+    return rows
+
+
+def person_history(s: Session, account_id: int) -> list[dict]:
+    q = (select(Line, Transaction).join(Transaction, Transaction.id == Line.transaction_id)
+         .where(Line.account_id == account_id).order_by(Transaction.date, Transaction.seq, Transaction.id))
+    acc = s.get(Account, account_id)
+    run = acc.opening_balance if acc else 0
+    out = []
+    accounts = {a.id: a.name for a in s.scalars(select(Account))}
+    for line, t in s.execute(q):
+        run += line.amount
+        via = accounts.get(t.source_account_id) if t.source_account_id else "manual"
+        out.append({"transaction_id": t.id, "date": t.date.isoformat(),
+                    "description": line.memo or (t.payee.name if t.payee else t.description) or t.description,
+                    "detail": t.description, "via": via, "total": t.source_amount if t.source_account_id else None,
+                    "amount": line.amount, "balance": run})
+    return out

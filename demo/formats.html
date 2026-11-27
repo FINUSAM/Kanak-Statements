@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kanak · Bank formats</title>
+<style>
+:root{--bg:#f5f6f8;--panel:#fff;--ink:#1c2230;--muted:#6b7385;--line:#e4e7ec;--soft:#f0f2f5;--brand:#c8902a;--brand-ink:#7a5410;--brand-soft:#fbf2df;--green:#15803d;--green-soft:#e7f6ec;--red:#c0392b;--red-soft:#fdecea;--blue:#2457c5;--blue-soft:#e8eefb;--side:#141925}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+a{color:var(--blue)}
+.app{display:flex;min-height:100vh}
+.side{width:216px;flex-shrink:0;background:var(--side);color:#c3cad6;padding:18px 12px;position:sticky;top:0;height:100vh}
+.logo{font-size:20px;font-weight:700;color:#fff;padding:2px 10px 18px;letter-spacing:.5px}
+.logo b{color:var(--brand)}
+.side a{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:7px;color:inherit;text-decoration:none;margin-bottom:2px}
+.side a:hover{background:#1f2633}
+.side a.on{background:var(--brand);color:#231600;font-weight:600}
+.side .cnt{margin-left:auto;background:#2b3343;color:#fff;border-radius:10px;font-size:11px;padding:0 7px}
+.side a.on .cnt{background:#00000022;color:#231600}
+main{flex:1;min-width:0;padding:22px 30px 40px}
+.demo{background:var(--brand-soft);color:var(--brand-ink);border:1px dashed var(--brand);border-radius:8px;padding:6px 12px;font-size:12px;margin-bottom:18px}
+.head{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.head h1{font-size:22px;margin:0}
+.head p{margin:2px 0 0;color:var(--muted)}
+.head .act{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.card h2{font-size:15px;margin:0 0 12px}
+.grid{display:grid;gap:16px}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;color:var(--ink);padding:7px 12px;border-radius:7px;font:inherit;cursor:pointer;text-decoration:none}
+.btn:hover{background:var(--soft)}
+.btn.pri{background:var(--ink);border-color:var(--ink);color:#fff}
+.btn.sm{padding:3px 8px;font-size:12px}
+table{width:100%;border-collapse:collapse}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:600}
+tr:last-child td{border-bottom:0}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pos{color:var(--green)}.neg{color:var(--red)}.mut{color:var(--muted)}
+.pill{display:inline-block;padding:1px 8px;border-radius:20px;font-size:12px;background:var(--soft);color:var(--muted);white-space:nowrap}
+.pill.g{background:var(--green-soft);color:var(--green)}.pill.r{background:var(--red-soft);color:var(--red)}.pill.b{background:var(--blue-soft);color:var(--blue)}.pill.y{background:var(--brand-soft);color:var(--brand-ink)}
+select,input{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink)}
+.small{font-size:12px}
+.scroll{overflow-x:auto}
+@media (max-width:860px){.app{flex-direction:column}.side{width:auto;height:auto;position:static;display:flex;overflow-x:auto;padding:10px;gap:4px}.logo{padding:6px 10px}.side a{white-space:nowrap}main{padding:16px}}
+
+/* page */
+.layout{grid-template-columns:1fr 420px;align-items:start}
+@media (max-width:1200px){.layout{grid-template-columns:1fr}}
+tr.click{cursor:pointer}
+tr.click:hover td{background:#f7f8fa}
+tr.sel td{background:var(--brand-soft)}
+dl{display:grid;grid-template-columns:150px 1fr;gap:6px 12px;margin:0;font-size:13px}
+dt{color:var(--muted)}
+dd{margin:0}
+.mono{font-family:Consolas,"Cascadia Mono",monospace;font-size:12px}
+.hdrs{display:flex;flex-wrap:wrap;gap:4px}
+.hdrs span{font-family:Consolas,monospace;font-size:12px;background:var(--brand-soft);color:var(--brand-ink);border-radius:4px;padding:1px 6px}
+.map td{padding:5px 8px;font-size:13px}
+.note{background:var(--soft);border-radius:8px;padding:10px 12px;font-size:12px;color:var(--muted);margin-top:12px}
+</style>
+</head>
+<body>
+<div class="app">
+<nav class="side">
+  <div class="logo">Kan<b>ak</b></div>
+  <a href="index.html">Dashboard</a>
+  <a href="transactions.html">Transactions <span class="cnt">37</span></a>
+  <a href="import.html">Import</a>
+  <a href="accounts.html">Accounts</a>
+  <a href="people.html">People</a>
+  <a href="rules.html">Rules</a>
+  <a href="formats.html" class="on">Bank formats</a>
+</nav>
+<main>
+  <div class="demo">Demo · hardcoded data · built-in formats here are placeholders until real sample statements arrive</div>
+  <div class="head">
+    <div><h1>Bank formats</h1><p>Saved recipes that turn one bank's file layout into standard transactions.</p></div>
+    <div class="act"><a class="btn pri" href="import.html">+ New format from a sample file</a></div>
+  </div>
+
+  <div class="grid layout">
+    <div class="card scroll" style="padding:6px">
+      <table>
+        <tr><th>Format</th><th>File</th><th>Amount style</th><th>Date</th><th>Used by</th><th></th></tr>
+        <tr class="click sel"><td><b>HDFC Bank · Savings</b> <span class="pill">v2</span><div class="small mut">Built-in</div></td><td>XLS</td><td>Debit / Credit columns</td><td class="mono">DD/MM/YY</td><td>HDFC Savings ••4821</td><td><button class="btn sm">Duplicate &amp; edit</button></td></tr>
+        <tr class="click"><td><b>HDFC Bank · Savings</b> <span class="pill">v1</span><div class="small mut">Built-in · older layout, still detected</div></td><td>XLS</td><td>Debit / Credit columns</td><td class="mono">DD/MM/YYYY</td><td class="mut">—</td><td><button class="btn sm">Duplicate &amp; edit</button></td></tr>
+        <tr class="click"><td><b>SBI · Savings</b> <span class="pill">v1</span><div class="small mut">Built-in</div></td><td>XLSX</td><td>Debit / Credit columns</td><td class="mono">DD MMM YYYY</td><td>SBI Salary ••0937</td><td><button class="btn sm">Duplicate &amp; edit</button></td></tr>
+        <tr class="click"><td><b>ICICI · Credit card</b> <span class="pill">v1</span><div class="small mut">Built-in</div></td><td>CSV</td><td>Amount + Dr/Cr column</td><td class="mono">DD/MM/YYYY</td><td>ICICI Amazon Pay ••9012</td><td><button class="btn sm">Duplicate &amp; edit</button></td></tr>
+        <tr class="click"><td><b>Axis · Credit card</b> <span class="pill">v1</span><div class="small mut">Built-in</div></td><td>XLS</td><td>Amount with “Dr”/“Cr” suffix</td><td class="mono">DD-MM-YYYY</td><td>Axis Ace ••3345</td><td><button class="btn sm">Duplicate &amp; edit</button></td></tr>
+        <tr class="click"><td><b>Federal Bank · Savings (mine)</b> <span class="pill">v1</span><div class="small"><span class="pill y">Custom</span></div></td><td>CSV</td><td>One signed amount</td><td class="mono">DD-MM-YYYY</td><td class="mut">—</td><td><button class="btn sm">Edit</button> <button class="btn sm">Delete</button></td></tr>
+      </table>
+      <div class="note">Built-in formats can't be changed directly, so a bank update never breaks your edits. Use <b>Duplicate &amp; edit</b> to make your own copy. When a bank changes its layout, a new version is added and the old one is still recognised for old files.</div>
+    </div>
+
+    <div class="card">
+      <h2>HDFC Bank · Savings · v2</h2>
+      <dl>
+        <dt>File types</dt><dd>.xls, .xlsx</dd>
+        <dt>Detected by</dt><dd><div class="hdrs"><span>Date</span><span>Narration</span><span>Chq./Ref.No.</span><span>Value Dt</span><span>Withdrawal Amt.</span><span>Deposit Amt.</span><span>Closing Balance</span></div><div class="small mut" style="margin-top:4px">+ text “HDFC BANK” somewhere above the header</div></dd>
+        <dt>Header row</dt><dd>Found by scanning for the names above (not a fixed row number)</dd>
+        <dt>Skip</dt><dd>Rows above the header · rows where Date doesn't parse (e.g. <span class="mono">********</span>)</dd>
+        <dt>Stop at</dt><dd class="mono">STATEMENT SUMMARY</dd>
+        <dt>Date format</dt><dd class="mono">DD/MM/YY</dd>
+        <dt>Numbers</dt><dd>Indian grouping <span class="mono">1,23,456.78</span> · stored as paise</dd>
+        <dt>Duplicate key</dt><dd>Date + amount + closing balance</dd>
+        <dt>Read from top rows</dt><dd>Account no. (<span class="mono">Account No :</span>) · period (<span class="mono">Statement From :</span>)</dd>
+      </dl>
+      <h2 style="margin-top:16px">Column mapping</h2>
+      <table class="map">
+        <tr><th>File column</th><th>Becomes</th></tr>
+        <tr><td class="mono">Date</td><td>Date</td></tr>
+        <tr><td class="mono">Narration</td><td>Description</td></tr>
+        <tr><td class="mono">Chq./Ref.No.</td><td>Reference no.</td></tr>
+        <tr><td class="mono">Value Dt</td><td class="mut">ignored</td></tr>
+        <tr><td class="mono">Withdrawal Amt.</td><td>Debit (money out)</td></tr>
+        <tr><td class="mono">Deposit Amt.</td><td>Credit (money in)</td></tr>
+        <tr><td class="mono">Closing Balance</td><td>Balance</td></tr>
+      </table>
+    </div>
+  </div>
+</main>
+</div>
+</body>
+</html>

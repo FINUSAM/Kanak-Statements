@@ -1,0 +1,27 @@
+{
+  "key": "slice_savings_xlsx",
+  "version": 1,
+  "name": "slice · Savings",
+  "bank": "slice small finance bank",
+  "account_kind": "bank",
+  "notes": "Account details as label/value pairs on top, then the table. Daily interest credits make up most rows. Every row has a unique REF NO.",
+  "detect": {"text_any": ["NESF0", "slice"]},
+  "header": ["DATE", "DETAILS", "REF NO.", "TRANSACTION TYPE", "DEBIT", "CREDIT", "BALANCE"],
+  "columns": {
+    "date": "DATE",
+    "description": "DETAILS",
+    "ref": "REF NO.",
+    "debit": "DEBIT",
+    "credit": "CREDIT",
+    "balance": "BALANCE"
+  },
+  "amount_style": "debit_credit",
+  "date_formats": ["%d %b '%y", "%d %b %Y"],
+  "stop_at": [],
+  "description": {"join_lines": "space"},
+  "meta": {
+    "account_number": "A/C Number"
+  },
+  "summary": {},
+  "dedupe": ["ref"]
+}
