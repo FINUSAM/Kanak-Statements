@@ -42,11 +42,15 @@ def tree(month: str | None = None, include_archived: bool = False, s: Session = 
 @router.get("/accounts/flat")
 def flat(s: Session = Depends(get_session)):
     paths = account_paths(s)
+    # Date of the latest entry in each account, so pickers can put recently used ones first
+    last_used = dict(s.execute(select(Line.account_id, func.max(Transaction.date))
+                               .join(Transaction, Line.transaction_id == Transaction.id).group_by(Line.account_id)).all())
     out = []
     for a in s.scalars(select(Account).order_by(Account.root_type, Account.sort_order, Account.id)):
+        used = last_used.get(a.id)
         out.append({"id": a.id, "name": a.name, "path": paths[a.id], "parent_id": a.parent_id, "root_type": a.root_type,
                     "kind": a.kind, "is_group": a.is_group, "system": a.system, "archived": a.archived, "last4": a.last4,
-                    "has_file_password": bool(a.file_password)})
+                    "has_file_password": bool(a.file_password), "last_used": used.isoformat() if used else None})
     order = {"asset": 0, "liability": 1, "income": 2, "expense": 3, "equity": 4}
     out.sort(key=lambda x: (order[x["root_type"]], x["path"].lower()))
     return out

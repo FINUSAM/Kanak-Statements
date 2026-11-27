@@ -21,6 +21,55 @@ export function personLabel(a: FlatAccount): string {
   return parts.length ? parts.join(" › ") : a.name;
 }
 
+const RECENT = 8;
+
+/** People to split with: the ones you picked sit in their own row; below them a search box and the
+ *  people you split with most recently, with everyone else behind "Show all". */
+function PeoplePicker({ people, picked, setPicked, onApply }:
+  { people: FlatAccount[]; picked: number[]; setPicked: (ids: number[]) => void; onApply: () => void }) {
+  const [q, setQ] = useState("");
+  const [all, setAll] = useState(false);
+  const byId = new Map(people.map((p) => [p.id, p]));
+  const rest = people.filter((p) => !picked.includes(p.id));
+  const recent = [...rest].filter((p) => p.last_used).sort((a, b) => (b.last_used ?? "").localeCompare(a.last_used ?? "")).slice(0, RECENT);
+  const needle = q.trim().toLowerCase();
+  const showsAll = all || recent.length === 0 || rest.length <= RECENT + 2;
+  const shown = needle ? rest.filter((p) => personLabel(p).toLowerCase().includes(needle))
+    : showsAll ? rest : recent;
+  const hidden = needle || showsAll ? 0 : rest.length - shown.length;
+  const pick = (id: number) => setPicked([...picked, id]);
+
+  return (
+    <>
+      <div className="small" style={{ marginTop: 12 }}><b>Split equally</b> between you and…</div>
+      {picked.length > 0 && (
+        <div className="who picked">
+          {picked.map((id) => byId.get(id) && (
+            <span key={id} className="chip">{personLabel(byId.get(id)!)}
+              <button title="Remove" onClick={() => setPicked(picked.filter((x) => x !== id))}>×</button>
+            </span>
+          ))}
+          <button className="btn sm pri" onClick={onApply}>Split between {picked.length + 1}</button>
+        </div>
+      )}
+      <input className="who-search" value={q} placeholder="Search people…" onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && shown.length === 1) { pick(shown[0].id); setQ(""); }
+          if (e.key === "Escape") setQ("");
+        }} />
+      <div className="who">
+        {!needle && !showsAll && <span className="small mut">Recent:</span>}
+        {shown.map((p) => (
+          <label key={p.id}><input type="checkbox" checked={false} onChange={() => pick(p.id)} />{personLabel(p)}</label>
+        ))}
+        {needle && !shown.length && <span className="small mut">No one matches “{q.trim()}”</span>}
+        {hidden > 0 && <button className="btn sm" onClick={() => setAll(true)}>Show all {rest.length}</button>}
+        {all && !needle && recent.length > 0 && rest.length > RECENT + 2 && <button className="btn sm" onClick={() => setAll(false)}>Show recent only</button>}
+      </div>
+    </>
+  );
+}
+
 /** Category / split editor for a statement transaction.
  *  The bank line is fixed; these rows say where the money really went and must add up to it. */
 export function SplitEditor({ txn, onSaved }: { txn: Txn; onSaved: (t: Txn) => void }) {
@@ -95,19 +144,7 @@ export function SplitEditor({ txn, onSaved }: { txn: Txn; onSaved: (t: Txn) => v
           <button className="btn sm" onClick={() => { const last = rows.length - 1; set(last, { amount: rupees(Math.max(0, (toPaise(rows[last].amount) ?? 0) + remaining)), fixed: true }); }}>Put remainder on last line</button>
         )}
       </div>
-      {people.length > 0 && (
-        <>
-          <div className="small" style={{ marginTop: 12 }}><b>Split equally</b> between you and…</div>
-          <div className="who">
-            {people.map((p) => (
-              <label key={p.id}>
-                <input type="checkbox" checked={picked.includes(p.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, p.id] : picked.filter((x) => x !== p.id))} />{personLabel(p)}
-              </label>
-            ))}
-            <button className="btn sm" disabled={!picked.length} onClick={() => splitEqually(picked, meAccount)}>Apply</button>
-          </div>
-        </>
-      )}
+      {people.length > 0 && <PeoplePicker people={people} picked={picked} setPicked={setPicked} onApply={() => splitEqually(picked, meAccount)} />}
       <div className={`rem ${remaining === 0 ? "ok" : "bad"}`}>
         <span>Remaining to assign</span><span>{inr(remaining)}{remaining === 0 ? " ✓" : ""}</span>
       </div>

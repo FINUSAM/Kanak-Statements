@@ -134,6 +134,10 @@ tr.dup td{color:#9aa0ab}
 .and{font-size:11px;color:var(--muted);margin-right:3px}
 .who{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 14px}
 .who label{border:1px solid var(--line);border-radius:20px;padding:3px 10px;cursor:pointer;user-select:none}
+.who.picked{margin:8px 0 6px;align-items:center}
+.who .chip{display:inline-flex;align-items:center;gap:4px;background:var(--blue-soft);border:1px solid #c9d7f5;border-radius:20px;padding:3px 4px 3px 10px}
+.who .chip button{border:0;background:none;cursor:pointer;font-size:14px;line-height:1;padding:0 4px;color:inherit}
+.who-search{width:100%;margin-top:6px}
 .rem{display:flex;justify-content:space-between;padding:10px;border-radius:8px;font-weight:600;margin:10px 0}
 .rem.ok{background:var(--green-soft);color:var(--green)}
 .rem.bad{background:var(--red-soft);color:var(--red)}

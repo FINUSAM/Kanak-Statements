@@ -122,6 +122,10 @@ def test_split_with_people_and_rule_from_it(client):
     assert r.json()["status"] == "categorized"
     people = client.get("/api/people").json()
     assert next(p for p in people if p["id"] == rahul)["balance"] == 35500  # Rahul owes 355
+    # The split picker puts recently used people first
+    flat = {a["id"]: a for a in client.get("/api/accounts/flat").json()}
+    assert flat[rahul]["last_used"] == grocer["date"]
+    assert all(a["last_used"] is None for a in flat.values() if a["kind"] == "person" and a["id"] != rahul)
     # Lines that don't add up are refused
     bad = client.put(f"/api/transactions/{grocer['id']}/lines", json={"lines": [{"account_id": eat, "amount": 100}]})
     assert bad.status_code == 400
