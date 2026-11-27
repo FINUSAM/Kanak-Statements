@@ -13,6 +13,19 @@ class Base(DeclarativeBase):
     pass
 
 
+# (table, column, SQL type) added after the first release; create_all() won't add them to old tables
+ADDED_COLUMNS = [("accounts", "file_password", "TEXT")]
+
+
+def add_missing_columns(eng) -> None:
+    from sqlalchemy import inspect, text
+    insp = inspect(eng)
+    with eng.begin() as conn:
+        for table, col, typ in ADDED_COLUMNS:
+            if insp.has_table(table) and col not in {c["name"] for c in insp.get_columns(table)}:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {typ}"))
+
+
 def make_engine(url: str = DATABASE_URL):
     eng = create_engine(url, connect_args={"check_same_thread": False} if url.startswith("sqlite") else {})
     if url.startswith("sqlite"):

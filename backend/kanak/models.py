@@ -38,6 +38,7 @@ class Account(Base):
     opening_balance: Mapped[int] = mapped_column(Integer, default=0)
     opening_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     default_format_id: Mapped[int | None] = mapped_column(ForeignKey("statement_formats.id"), nullable=True)
+    file_password: Mapped[str | None] = mapped_column(Text, nullable=True)  # statement password, encrypted (vault.py)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
 
     parent: Mapped["Account | None"] = relationship(remote_side=[id], back_populates="children")

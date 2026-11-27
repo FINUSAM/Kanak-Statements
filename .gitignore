@@ -27,3 +27,4 @@ frontend/dist/
 .vscode/
 .idea/
 *.tsbuildinfo
+*.key

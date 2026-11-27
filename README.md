@@ -18,6 +18,7 @@ Open http://localhost:8080.
 
   ```powershell
   docker compose cp backend:/data/kanak.db .\kanak-backup.db
+  docker compose cp backend:/data/kanak.key .\kanak-backup.key
   ```
 
 How it fits together: nginx serves the built frontend on port 8080 and forwards `/api` to the backend container. The backend stores its SQLite database at `/data/kanak.db`.
@@ -46,7 +47,7 @@ npm run dev
 Open http://localhost:5173. The dev server forwards `/api` to the backend on port 8000.
 
 - The data lives in `backend/kanak.db`, a SQLite file. Set `KANAK_DB_URL` to use a different database, for example `sqlite:///C:/temp/test.db`.
-- Statement passwords are only used to open a file during upload. They are never saved.
+- Statement passwords are used to open a file during upload. If you tick *Remember*, the password is saved for that account, encrypted with a key kept in `kanak.key` next to the database (or the `KANAK_SECRET_KEY` setting). Back up the key along with the database, or you'll just be asked for the password again. You can forget a saved password from the account's Edit dialog.
 
 ## Tests
 

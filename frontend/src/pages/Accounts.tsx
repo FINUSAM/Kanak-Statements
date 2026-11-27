@@ -183,6 +183,13 @@ function EditModal({ node, onClose, onDone }: { node: AccountNode; onClose: () =
           <div className="f" style={{ flex: 1 }}><label>As of</label><input type="date" value={openingDate} onChange={(e) => setOpeningDate(e.target.value)} /></div>
         </div>
       )}
+      {node.has_file_password && (
+        <div className="row small" style={{ marginBottom: 12 }}>
+          <span>🔒 A statement password is saved for this account (encrypted).</span>
+          <span className="spacer" />
+          <button className="btn sm" onClick={() => run(async () => { await patch(`/accounts/${node.id}`, { forget_file_password: true }); invalidateAccounts(); })}>Forget password</button>
+        </div>
+      )}
       <ErrorBox error={error} />
       <div className="foot">
         <button className="btn danger" onClick={() => run(() => del(`/accounts/${node.id}`))}>Delete</button>

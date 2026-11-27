@@ -13,7 +13,12 @@ def client(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     from sqlalchemy.orm import sessionmaker
 
-    from kanak import db, main
+    from cryptography.fernet import Fernet
+
+    from kanak import db, main, vault
+
+    monkeypatch.setenv("KANAK_SECRET_KEY", Fernet.generate_key().decode())  # never touch a real key file
+    monkeypatch.setattr(vault, "_fernet", None)
 
     eng = db.make_engine(f"sqlite:///{(tmp_path / 'test.db').as_posix()}")
     Session = sessionmaker(bind=eng, autoflush=False, expire_on_commit=False)

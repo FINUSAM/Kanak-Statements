@@ -31,6 +31,7 @@ class AccountPatch(BaseModel):
     opening_date: date | None = None
     archived: bool | None = None
     kind: str | None = None
+    forget_file_password: bool = False
 
 
 @router.get("/accounts")
@@ -44,7 +45,8 @@ def flat(s: Session = Depends(get_session)):
     out = []
     for a in s.scalars(select(Account).order_by(Account.root_type, Account.sort_order, Account.id)):
         out.append({"id": a.id, "name": a.name, "path": paths[a.id], "parent_id": a.parent_id, "root_type": a.root_type,
-                    "kind": a.kind, "is_group": a.is_group, "system": a.system, "archived": a.archived, "last4": a.last4})
+                    "kind": a.kind, "is_group": a.is_group, "system": a.system, "archived": a.archived, "last4": a.last4,
+                    "has_file_password": bool(a.file_password)})
     order = {"asset": 0, "liability": 1, "income": 2, "expense": 3, "equity": 4}
     out.sort(key=lambda x: (order[x["root_type"]], x["path"].lower()))
     return out
@@ -111,6 +113,8 @@ def update_account(acc_id: int, body: AccountPatch, s: Session = Depends(get_ses
         acc.kind = body.kind
     if body.archived is not None:
         acc.archived = body.archived
+    if body.forget_file_password:
+        acc.file_password = None
     s.commit()
     return {"ok": True}
 

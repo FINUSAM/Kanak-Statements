@@ -5,11 +5,12 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import importer
+from .. import importer, vault
 from ..db import get_session
 from ..formats.engine import norm
 from ..models import Account, ImportBatch, StatementFormat
 from ..money import guess_date_format, parse_date
+from ..readers import ReadError, WrongPassword
 
 router = APIRouter(tags=["imports"])
 
@@ -38,14 +39,38 @@ def _summary(b: ImportBatch, accounts: dict) -> dict:
             "committed_at": b.committed_at.isoformat() if b.committed_at else None}
 
 
+class SavedPasswordWrong(ReadError):
+    code = "saved_password_wrong"
+
+
 @router.post("/imports")
-async def upload(file: UploadFile = File(...), password: str | None = Form(None), s: Session = Depends(get_session)):
+async def upload(file: UploadFile = File(...), password: str | None = Form(None), account_id: int | None = Form(None),
+                 remember: bool = Form(False), s: Session = Depends(get_session)):
+    """Read an uploaded statement. For a password-protected file, a password typed now wins;
+    otherwise the password saved on the chosen account (if any) is tried."""
     data = await file.read()
     if len(data) > MAX_BYTES:
         raise HTTPException(413, "File is larger than 15 MB")
-    batch = importer.inspect(s, file.filename or "statement", data, password or None)
+    name = file.filename or "statement"
+    acc = s.get(Account, account_id) if account_id else None
+    saved = vault.decrypt(acc.file_password) if acc and acc.file_password and not password else None
+    used_saved = False
+    if saved:
+        try:
+            batch, encrypted = importer.inspect(s, name, data, saved)
+            used_saved = encrypted
+        except WrongPassword:
+            raise SavedPasswordWrong(f"The password saved for {acc.name} didn't open this file. "
+                                     "If the bank changed it, enter the new one.") from None
+    else:
+        batch, encrypted = importer.inspect(s, name, data, password or None)
+        if encrypted and password and acc and remember and not acc.is_group:
+            acc.file_password = vault.encrypt(password)
+            s.commit()
     prev = importer.previous_import(s, batch)
     return {"batch_id": batch.id, "file_kind": batch.file_kind, "filename": batch.filename,
+            "password_protected": encrypted, "used_saved_password": used_saved,
+            "password_saved": bool(acc and acc.file_password),
             "detections": importer.detections(s, batch), "grid": importer.grid_preview(batch),
             "already_imported": {"batch_id": prev.id, "date": prev.committed_at.isoformat()} if prev else None}
 

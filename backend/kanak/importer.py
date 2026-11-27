@@ -59,7 +59,8 @@ def _payee_preview(s: Session, desc: str, templates, cache: dict) -> tuple[str, 
 
 # ---------- step 1: inspect ----------
 
-def inspect(s: Session, filename: str, data: bytes, password: str | None) -> ImportBatch:
+def inspect(s: Session, filename: str, data: bytes, password: str | None) -> tuple[ImportBatch, bool]:
+    """Read the file into a draft batch. Returns (batch, was_password_protected)."""
     rr = read_file(data, password)
     sha = hashlib.sha256(data).hexdigest()
     batch = ImportBatch(
@@ -68,7 +69,7 @@ def inspect(s: Session, filename: str, data: bytes, password: str | None) -> Imp
     )
     s.add(batch)
     s.commit()
-    return batch
+    return batch, rr.encrypted
 
 
 def detections(s: Session, batch: ImportBatch) -> list[dict]:

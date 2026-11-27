@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .api import accounts, formats, imports, reports, rules, transactions
-from .db import Base, SessionLocal, engine
+from .db import Base, SessionLocal, add_missing_columns, engine
 from .formats import sync_builtin_formats
 from .importer import ImportError_
 from .ledger import LedgerError
@@ -16,6 +16,7 @@ from .seed import seed_defaults
 
 def init_db(eng=None, session_factory=None) -> None:
     Base.metadata.create_all(eng or engine)
+    add_missing_columns(eng or engine)
     with (session_factory or SessionLocal)() as s:
         seed_defaults(s)
         sync_builtin_formats(s)

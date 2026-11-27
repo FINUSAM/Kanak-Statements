@@ -41,12 +41,13 @@ export type RootType = "asset" | "liability" | "income" | "expense" | "equity";
 export interface FlatAccount {
   id: number; name: string; path: string; parent_id: number | null; root_type: RootType;
   kind: string; is_group: boolean; system: boolean; archived: boolean; last4: string | null;
+  has_file_password?: boolean;
 }
 
 export interface AccountNode {
   id: number; name: string; parent_id: number | null; root_type: RootType; kind: string;
   is_group: boolean; system: boolean; archived: boolean; last4: string | null;
-  opening_balance: number; opening_date: string | null; balance: number; activity: number;
+  opening_balance: number; opening_date: string | null; balance: number; activity: number; has_file_password?: boolean;
   imported_to: string | null; children: AccountNode[];
 }
 

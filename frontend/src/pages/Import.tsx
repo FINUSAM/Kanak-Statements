@@ -7,7 +7,8 @@ import { fdate, inr } from "../format";
 type GridRow = { row: number; cells: string[] };
 type Grid = { name: string; total_rows: number; head: GridRow[]; tail: GridRow[]; max_cols: number };
 type Detection = { format_id: number; name: string; version: number; builtin: boolean; score: number; reasons: string[] };
-type Upload = { batch_id: number; file_kind: string; filename: string; detections: Detection[]; grid: Grid[]; already_imported: { batch_id: number; date: string } | null };
+type Upload = { batch_id: number; file_kind: string; filename: string; detections: Detection[]; grid: Grid[]; already_imported: { batch_id: number; date: string } | null;
+  password_protected: boolean; used_saved_password: boolean; password_saved: boolean };
 
 const STEPS = ["Upload", "Detect format", "Map columns", "Review & import"];
 
@@ -64,6 +65,7 @@ export default function ImportPage() {
       {step === 1 && upload && (
         <section className="card">
           <h2>Format detection</h2>
+          {upload.used_saved_password && <div className="small mut" style={{ marginBottom: 8 }}>🔒 Opened with the password saved for this account.</div>}
           {upload.already_imported && <div className="err">This exact file was already imported on {fdate(upload.already_imported.date, true)}. Its rows will show as duplicates.</div>}
           {upload.detections.map((d) => (
             <div key={d.format_id} className={`match${formatId === d.format_id ? " on" : ""}`} onClick={() => setFormatId(d.format_id)}>
@@ -117,6 +119,7 @@ function UploadStep({ accounts, accountId, setAccountId, onUploaded }: {
   const [file, setFile] = useState<File | null>(null);
   const [password, setPassword] = useState("");
   const [needPw, setNeedPw] = useState(false);
+  const [remember, setRemember] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [hover, setHover] = useState(false);
@@ -130,16 +133,22 @@ function UploadStep({ accounts, accountId, setAccountId, onUploaded }: {
     const form = new FormData();
     form.append("file", file);
     if (password) form.append("password", password);
+    if (accountId) form.append("account_id", String(accountId));
+    if (password && remember) form.append("remember", "true");
     try {
-      onUploaded(await api<Upload>("/imports", { form }));
+      const up = await api<Upload>("/imports", { form });
+      if (up.password_saved !== !!selected?.has_file_password) invalidateAccounts();
+      onUploaded(up);
     } catch (e) {
       const err = e as ApiError;
-      if (err.code === "password_required") { setNeedPw(true); setError("This file is password-protected. Enter its password (it is used once to open the file and never stored)."); }
+      if (err.code === "password_required") { setNeedPw(true); setError("This file is password-protected. Enter its password."); }
       else if (err.code === "wrong_password") { setNeedPw(true); setError("That password did not open the file."); }
+      else if (err.code === "saved_password_wrong") { setNeedPw(true); setError(err.message); }
       else setError(err.message);
     } finally { setBusy(false); }
   }
 
+  const selected = accounts.find((a) => a.id === accountId);
   const noAccounts = accounts.length > 0 && !accounts.some(statementAccounts);
   return (
     <section className="card">
@@ -149,6 +158,7 @@ function UploadStep({ accounts, accountId, setAccountId, onUploaded }: {
         <button className="btn" onClick={() => setCreating(true)}>+ New account</button>
       </div>
       {noAccounts && <p className="small mut">You have no bank or card accounts yet. Create one first.</p>}
+      {selected?.has_file_password && !needPw && <p className="small mut">🔒 A statement password is saved for {selected.name}; password-protected files open without asking.</p>}
       <div className={`drop${hover ? " hover" : ""}`} onClick={() => input.current?.click()}
         onDragOver={(e) => { e.preventDefault(); setHover(true); }} onDragLeave={() => setHover(false)}
         onDrop={(e) => { e.preventDefault(); setHover(false); const f = e.dataTransfer.files[0]; if (f) { setFile(f); setNeedPw(false); setError(null); } }}>
@@ -158,6 +168,10 @@ function UploadStep({ accounts, accountId, setAccountId, onUploaded }: {
       {needPw && (
         <div className="f" style={{ maxWidth: 320 }}><label>File password</label>
           <input type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.key === "Enter" && send()} />
+          <label className="small" style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6, color: "var(--ink)" }}>
+            <input type="checkbox" checked={remember} disabled={!accountId} onChange={(e) => setRemember(e.target.checked)} />
+            Remember for {selected ? selected.name : "this account"} (saved encrypted on this computer)
+          </label>
         </div>
       )}
       <ErrorBox error={error} />

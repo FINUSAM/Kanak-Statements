@@ -221,3 +221,69 @@ def test_dashboard_defaults_to_latest_month_with_data(client):
     d = client.get("/api/dashboard").json()
     assert d["month"] == "2026-09"  # not the (empty) current month
     assert client.get("/api/dashboard?month=2026-08").json()["month"] == "2026-08"
+
+
+def test_saved_statement_password_per_account(client):
+    from sqlalchemy import select
+
+    from kanak import db
+    from kanak.models import Account
+
+    sbi = new_account(client, "Assets › Bank accounts", "SBI Savings")
+    other = new_account(client, "Assets › Bank accounts", "Other Bank")
+    aug = sbi_like(AUG, OPENING, password="pw123")
+
+    def up(acc, **form):
+        files = {"file": ("Email_Statement.xlsx", aug, "application/octet-stream")}
+        return client.post("/api/imports", files=files, data={"account_id": str(acc), **form})
+
+    # typed but not remembered: nothing saved
+    r = up(sbi, password="pw123")
+    assert r.status_code == 200 and r.json()["password_saved"] is False
+    assert up(sbi).json()["code"] == "password_required"
+
+    # remembered: the next upload needs no password, and it is stored encrypted
+    r = up(sbi, password="pw123", remember="true")
+    assert r.json()["password_protected"] and r.json()["password_saved"]
+    r = up(sbi)
+    assert r.status_code == 200 and r.json()["used_saved_password"] is True
+    with db.SessionLocal() as s:
+        stored = s.scalar(select(Account.file_password).where(Account.id == sbi))
+    assert stored and "pw123" not in stored
+    flat = {a["id"]: a for a in client.get("/api/accounts/flat").json()}
+    assert flat[sbi]["has_file_password"] and not flat[other]["has_file_password"]
+
+    # saved only for that account
+    assert up(other).json()["code"] == "password_required"
+
+    # bank changed the password: say so, and a newly typed one replaces it
+    changed = sbi_like(AUG, OPENING, password="new456")
+    files = {"file": ("Email_Statement.xlsx", changed, "application/octet-stream")}
+    r = client.post("/api/imports", files=files, data={"account_id": str(sbi)})
+    assert r.status_code == 422 and r.json()["code"] == "saved_password_wrong"
+    files = {"file": ("Email_Statement.xlsx", changed, "application/octet-stream")}
+    r = client.post("/api/imports", files=files, data={"account_id": str(sbi), "password": "new456", "remember": "true"})
+    assert r.status_code == 200
+    files = {"file": ("Email_Statement.xlsx", changed, "application/octet-stream")}
+    assert client.post("/api/imports", files=files, data={"account_id": str(sbi)}).json()["used_saved_password"]
+
+    # forget
+    assert client.patch(f"/api/accounts/{sbi}", json={"forget_file_password": True}).status_code == 200
+    assert up(sbi).json()["code"] == "password_required"
+
+
+def test_old_database_gets_new_columns(tmp_path):
+    from sqlalchemy import inspect, text
+
+    from kanak import db
+
+    eng = db.make_engine(f"sqlite:///{(tmp_path / 'old.db').as_posix()}")
+    with eng.begin() as c:
+        c.execute(text("CREATE TABLE accounts (id INTEGER PRIMARY KEY, name VARCHAR(120))"))
+        c.execute(text("INSERT INTO accounts (id, name) VALUES (1, 'kept')"))
+    db.add_missing_columns(eng)
+    db.add_missing_columns(eng)  # safe to run twice
+    assert "file_password" in {c["name"] for c in inspect(eng).get_columns("accounts")}
+    with eng.connect() as c:
+        assert c.execute(text("SELECT name FROM accounts")).scalar() == "kept"
+    eng.dispose()

@@ -35,6 +35,7 @@ def account_tree(s: Session, month: str | None = None, include_archived: bool = 
     nodes = {a.id: {
         "id": a.id, "name": a.name, "parent_id": a.parent_id, "root_type": a.root_type, "kind": a.kind,
         "is_group": a.is_group, "system": a.system, "archived": a.archived, "last4": a.last4,
+        "has_file_password": bool(a.file_password),
         "opening_balance": a.opening_balance, "opening_date": a.opening_date.isoformat() if a.opening_date else None,
         "balance": ledger.natural(a.root_type, bal.get(a.id, 0)),
         "activity": ledger.natural(a.root_type, act.get(a.id, 0)),
