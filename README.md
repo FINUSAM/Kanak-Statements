@@ -2,7 +2,29 @@
 
 Upload bank, card and wallet statements (CSV / XLS / XLSX). Kanak turns each one into a double-entry ledger in ₹. You sort the transactions into your own accounts and groups, and you track money with people. Plain rules only, no AI.
 
-## Run it locally
+## Run it with Docker (easiest)
+
+```powershell
+docker compose up -d --build
+```
+
+Open http://localhost:8080.
+
+- Your data is kept in the Docker volume `kanak-data`, so it survives restarts and rebuilds.
+- `docker compose down` stops the app and keeps your data.
+- `docker compose down -v` stops the app and **deletes all your data**.
+- After changing the code, run `docker compose up -d --build` again.
+- To back up the database:
+
+  ```powershell
+  docker compose cp backend:/data/kanak.db .\kanak-backup.db
+  ```
+
+How it fits together: nginx serves the built frontend on port 8080 and forwards `/api` to the backend container. The backend stores its SQLite database at `/data/kanak.db`.
+
+## Run it for development
+
+Use this when you're changing code and want live reload.
 
 Backend (Python 3.12+):
 
