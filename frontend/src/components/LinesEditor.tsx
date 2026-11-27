@@ -3,7 +3,23 @@ import { FlatAccount, post, put, Txn } from "../api";
 import { inr, rupees, toPaise } from "../format";
 import { AccountSelect, ErrorBox, useAccounts } from "./common";
 
-type Row = { account_id: number | null; amount: string; memo: string };
+type Row = { account_id: number | null; amount: string; memo: string; fixed?: boolean; me?: boolean };
+
+/** Keep a split adding up: amounts you typed stay as they are; the other lines share what is left
+ *  equally (the first of them takes the odd paise). With every line typed, nothing moves. */
+function tally(rows: Row[], total: number): Row[] {
+  const free = rows.map((r, i) => (r.fixed ? -1 : i)).filter((i) => i >= 0);
+  if (!free.length) return rows;
+  const left = Math.max(0, total - rows.reduce((s, r) => s + (r.fixed ? toPaise(r.amount) ?? 0 : 0), 0));
+  const base = Math.floor(left / free.length);
+  return rows.map((r, i) => (r.fixed ? r : { ...r, amount: rupees(base + (i === free[0] ? left - base * free.length : 0)) }));
+}
+
+/** "Uppa › General" for a person inside a group under People, else just the name. */
+export function personLabel(a: FlatAccount): string {
+  const parts = a.path.split(" › ").slice(2);
+  return parts.length ? parts.join(" › ") : a.name;
+}
 
 /** Category / split editor for a statement transaction.
  *  The bank line is fixed; these rows say where the money really went and must add up to it. */
@@ -13,7 +29,8 @@ export function SplitEditor({ txn, onSaved }: { txn: Txn; onSaved: (t: Txn) => v
   const sign = target < 0 ? -1 : 1;
   const initial: Row[] = txn.lines.filter((l) => !l.is_source && !isUncat(l.account, accounts, l.account_id))
     .map((l) => ({ account_id: l.account_id, amount: rupees(Math.abs(l.amount)), memo: l.memo ?? "" }));
-  const [rows, setRows] = useState<Row[]>(initial.length ? initial : [{ account_id: null, amount: rupees(Math.abs(target)), memo: "" }]);
+  const [rows, setRowsRaw] = useState<Row[]>(initial.length ? initial : [{ account_id: null, amount: rupees(Math.abs(target)), memo: "" }]);
+  const setRows = (next: Row[]) => setRowsRaw(tally(next, Math.abs(target)));
   const [rule, setRule] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -23,13 +40,18 @@ export function SplitEditor({ txn, onSaved }: { txn: Txn; onSaved: (t: Txn) => v
   const used = rows.reduce((s, r) => s + (toPaise(r.amount) ?? 0), 0);
   const remaining = Math.abs(target) - used;
 
-  const set = (i: number, patch: Partial<Row>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  // Typing an amount re-tallies the other lines; picking an account doesn't move any money
+  const set = (i: number, patch: Partial<Row>) => {
+    const next = rows.map((r, j) => (j === i ? { ...r, ...patch } : r));
+    if ("amount" in patch) setRows(next);
+    else setRowsRaw(next);
+  };
 
   function splitEqually(personIds: number[], myCategory: number | null) {
     const ids: (number | null)[] = [myCategory, ...personIds];
     const total = Math.abs(target);
     const base = Math.floor(total / ids.length);
-    setRows(ids.map((id, i) => ({ account_id: id, amount: rupees(base + (i === 0 ? total - base * ids.length : 0)), memo: "" })));
+    setRowsRaw(ids.map((id, i) => ({ account_id: id, amount: rupees(base + (i === 0 ? total - base * ids.length : 0)), memo: "", me: i === 0 })));
   }
 
   async function save() {
@@ -58,17 +80,19 @@ export function SplitEditor({ txn, onSaved }: { txn: Txn; onSaved: (t: Txn) => v
         <tbody>
           {rows.map((r, i) => (
             <tr key={i}>
-              <td style={{ width: "100%" }}><AccountSelect value={r.account_id} onChange={(id) => set(i, { account_id: id })} style={{ width: "100%" }} /></td>
-              <td className="num"><input value={r.amount} onChange={(e) => set(i, { amount: e.target.value })} /></td>
+              <td style={{ width: "100%" }}><AccountSelect value={r.account_id} onChange={(id) => set(i, { account_id: id })} style={{ width: "100%" }}
+                placeholder={r.me ? "Your share: pick a category…" : undefined} /></td>
+              <td className="num"><input value={r.amount} title={r.fixed ? "You typed this amount; the other lines share the rest" : "Shares what is left; type an amount to fix it"}
+                onChange={(e) => set(i, { amount: e.target.value, fixed: true })} /></td>
               <td>{rows.length > 1 && <button className="btn sm" onClick={() => setRows(rows.filter((_, j) => j !== i))}>×</button>}</td>
             </tr>
           ))}
         </tbody>
       </table>
       <div className="row" style={{ marginTop: 6 }}>
-        <button className="btn sm" onClick={() => setRows([...rows, { account_id: null, amount: rupees(Math.max(remaining, 0)), memo: "" }])}>+ Add line</button>
+        <button className="btn sm" onClick={() => setRows([...rows, { account_id: null, amount: "0.00", memo: "" }])}>+ Add line</button>
         {remaining !== 0 && rows.length > 0 && (
-          <button className="btn sm" onClick={() => { const last = rows.length - 1; set(last, { amount: rupees((toPaise(rows[last].amount) ?? 0) + remaining) }); }}>Put remainder on last line</button>
+          <button className="btn sm" onClick={() => { const last = rows.length - 1; set(last, { amount: rupees(Math.max(0, (toPaise(rows[last].amount) ?? 0) + remaining)), fixed: true }); }}>Put remainder on last line</button>
         )}
       </div>
       {people.length > 0 && (
@@ -77,7 +101,7 @@ export function SplitEditor({ txn, onSaved }: { txn: Txn; onSaved: (t: Txn) => v
           <div className="who">
             {people.map((p) => (
               <label key={p.id}>
-                <input type="checkbox" checked={picked.includes(p.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, p.id] : picked.filter((x) => x !== p.id))} />{p.name}
+                <input type="checkbox" checked={picked.includes(p.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, p.id] : picked.filter((x) => x !== p.id))} />{personLabel(p)}
               </label>
             ))}
             <button className="btn sm" disabled={!picked.length} onClick={() => splitEqually(picked, meAccount)}>Apply</button>
