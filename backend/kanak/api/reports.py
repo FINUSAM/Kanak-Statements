@@ -1,10 +1,12 @@
-from fastapi import APIRouter, Depends, HTTPException
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import payees as payees_mod
-from .. import reports
+from .. import export, reports
 from ..db import get_session
 from ..models import Account, Payee
 from ..seed import find_account_by_path
@@ -31,6 +33,19 @@ def people(s: Session = Depends(get_session)):
 @router.get("/people/{acc_id}/history")
 def history(acc_id: int, s: Session = Depends(get_session)):
     return reports.person_history(s, acc_id)
+
+
+@router.get("/people/{acc_id}/export")
+def export_ledger(acc_id: int, format: str = "xlsx", s: Session = Depends(get_session)):
+    acc = s.get(Account, acc_id)
+    if not acc or acc.kind != "person":
+        raise HTTPException(404, "Person not found")
+    if format not in ("xlsx", "csv"):
+        raise HTTPException(400, "format must be xlsx or csv")
+    data, name, media = export.person_ledger(s, acc, format)
+    ascii_name = name.encode("ascii", "replace").decode().replace("?", "-").replace('"', "")
+    return Response(data, media_type=media, headers={
+        "Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"})
 
 
 class PersonIn(BaseModel):

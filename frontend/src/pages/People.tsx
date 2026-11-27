@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { del, get, invalidateAccounts, notifyChanged, post } from "../api";
 import { Drawer, ErrorBox, Modal, useAsync } from "../components/common";
 import { ManualEntry } from "../components/LinesEditor";
@@ -9,6 +9,26 @@ const color = (id: number) => COLORS[id % COLORS.length];
 
 function Status({ b }: { b: number }) {
   return b > 0 ? <span className="pos">owes you</span> : b < 0 ? <span className="neg">you owe</span> : <span className="mut">settled</span>;
+}
+
+/** Fit the people list into the window below where it starts, so a long list scrolls on its own
+ *  instead of making the whole page scroll. Not on narrow screens, where the page stacks. */
+function useFitToWindow<T extends HTMLElement>(ready: boolean) {
+  const ref = useRef<T>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fit = () => {
+      if (window.innerWidth <= 860) { el.style.maxHeight = ""; return; }
+      const top = el.getBoundingClientRect().top + window.scrollY;
+      const pad = parseFloat(getComputedStyle(el.closest("main") ?? document.body).paddingBottom) || 0;
+      el.style.maxHeight = `${Math.max(240, Math.floor(window.innerHeight - top - pad))}px`;
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [ready]);
+  return ref;
 }
 
 export default function People() {
@@ -22,6 +42,7 @@ export default function People() {
   const owed = active.filter((p: any) => p.balance > 0).reduce((s: number, p: any) => s + p.balance, 0);
   const owe = -active.filter((p: any) => p.balance < 0).reduce((s: number, p: any) => s + p.balance, 0);
   const person = active.find((p: any) => p.id === sel);
+  const listRef = useFitToWindow<HTMLDivElement>(active.length > 0);
 
   return (
     <>
@@ -39,7 +60,7 @@ export default function People() {
         <div className="card empty">No people yet. Add the friends and family you lend to, borrow from, or split bills with.</div>
       ) : (
         <div className="grid" style={{ gridTemplateColumns: "300px 1fr", alignItems: "start" }}>
-          <div className="card" style={{ padding: 8 }}>
+          <div className="card people-list" ref={listRef}>
             {active.map((p: any) => (
               <div key={p.id} className={`person${p.id === sel ? " on" : ""}`} onClick={() => setSel(p.id)}>
                 <div className="av" style={{ background: color(p.id) }}>{p.name[0]}</div>
@@ -80,6 +101,11 @@ function PersonDetail({ person, onChange }: { person: any; onChange: () => void 
         <div><h2 style={{ margin: 0 }}>{person.name}</h2><div className="small mut">Assets › People</div></div>
         <span className="spacer" />
         <div style={{ textAlign: "right" }}><div style={{ fontSize: 28, fontWeight: 700 }} className={person.balance > 0 ? "pos" : person.balance < 0 ? "neg" : ""}>{inr(Math.abs(person.balance))}</div><Status b={person.balance} /></div>
+      </div>
+      <div className="row" style={{ marginTop: 10, justifyContent: "flex-end" }}>
+        <span className="small mut">Export ledger:</span>
+        <a className="btn sm" href={`/api/people/${person.id}/export?format=xlsx`} download>Excel</a>
+        <a className="btn sm" href={`/api/people/${person.id}/export?format=csv`} download>CSV</a>
       </div>
       <div className="scroll" style={{ marginTop: 14 }}>
         <table>

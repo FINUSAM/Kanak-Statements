@@ -1,4 +1,7 @@
+import io
 from datetime import date
+
+import openpyxl
 
 from .conftest import acct_id, new_account
 from .fakes import generic_csv, sbi_like, slice_like
@@ -136,6 +139,17 @@ def test_split_with_people_and_rule_from_it(client):
     assert m.status_code == 200, m.text
     hist = client.get(f"/api/people/{rahul}/history").json()
     assert [h["balance"] for h in hist] == [35500, 5500]
+    # Export the ledger as Excel and CSV
+    r = client.get(f"/api/people/{rahul}/export")
+    assert r.status_code == 200 and "Rahul ledger" in r.headers["content-disposition"]
+    ws = openpyxl.load_workbook(io.BytesIO(r.content)).active
+    assert ws["A1"].value == "Rahul · ledger" and ws["A2"].value == "Rahul owes you ₹55.00"
+    table = [row for row in ws.iter_rows(min_row=6, values_only=True)]
+    assert [row[5] for row in table] == [355.0, -300.0] and [row[6] for row in table] == [355.0, 55.0]
+    r = client.get(f"/api/people/{rahul}/export", params={"format": "csv"})
+    lines = r.content.decode("utf-8-sig").splitlines()
+    assert lines[0].startswith("Date,Description") and lines[-1].endswith(",-300.00,55.00")
+    assert client.get(f"/api/people/{eat}/export").status_code == 404
     # The rule created from the split exists
     rules = client.get("/api/rules").json()
     assert any(r["action"]["type"] == "split" and r["conditions"][0]["value"] == "Grocer" for r in rules)
