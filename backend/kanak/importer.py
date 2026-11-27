@@ -22,7 +22,7 @@ class ImportError_(ValueError):
 # ---------- helpers ----------
 
 def _sheets(batch: ImportBatch) -> list[Sheet]:
-    return [Sheet(g["name"], g["rows"]) for g in batch.grid or []]
+    return [Sheet(g["name"], g["rows"], g.get("xs")) for g in batch.grid or []]
 
 
 def _fingerprints(account_id: int, rows: list[dict], keys: list[str]) -> list[str]:
@@ -65,7 +65,7 @@ def inspect(s: Session, filename: str, data: bytes, password: str | None) -> tup
     sha = hashlib.sha256(data).hexdigest()
     batch = ImportBatch(
         filename=filename, file_kind=rr.kind, file_sha256=sha, file_bytes=data,
-        grid=[{"name": sh.name, "rows": sh.rows} for sh in rr.sheets], status="draft",
+        grid=[{"name": sh.name, "rows": sh.rows, **({"xs": sh.xs} if sh.xs else {})} for sh in rr.sheets], status="draft",
     )
     s.add(batch)
     s.commit()
@@ -88,8 +88,9 @@ def grid_preview(batch: ImportBatch) -> list[dict]:
     out = []
     for g in batch.grid or []:
         rows = g["rows"]
-        head = rows[:GRID_PREVIEW_ROWS]
-        tail_start = max(GRID_PREVIEW_ROWS, len(rows) - 12)
+        n_head = GRID_PREVIEW_ROWS if not g.get("xs") else 250  # a PDF's table header may be on page 2
+        head = rows[:n_head]
+        tail_start = max(n_head, len(rows) - 12)
         tail = rows[tail_start:]
         to_str = lambda r: ["" if c is None else str(c) for c in r]  # noqa: E731
         out.append({
@@ -118,8 +119,9 @@ def build_preview(s: Session, batch: ImportBatch, account: Account, fmt: Stateme
         r["fingerprint"] = fp
         r["duplicate"] = fp in existing
     new_rows = [r for r in res.rows if not r["duplicate"]]
+    opening, closing = statement_balances(res)
 
-    checks = _checks(s, res, account, new_rows)
+    checks = _checks(s, res, account, new_rows, opening)
     prev = previous_import(s, batch)
     if prev:
         checks.insert(0, _check("same_file", "Same file", "warn",
@@ -157,8 +159,6 @@ def build_preview(s: Session, batch: ImportBatch, account: Account, fmt: Stateme
 
     period_from = res.meta.get("period_from") or (res.rows[0]["date"] if res.rows else None)
     period_to = res.meta.get("period_to") or (res.rows[-1]["date"] if res.rows else None)
-    opening = (res.rows[0]["balance"] - res.rows[0]["amount"]) if res.rows and res.rows[0]["balance"] is not None else None
-    closing = res.rows[-1]["balance"] if res.rows else None
     preview = {
         "account_id": account.id, "format_id": fmt.id, "format_name": fmt.name,
         "sheet": res.sheet_name, "header_row": res.header_row, "reversed": res.reversed,
@@ -176,7 +176,24 @@ def build_preview(s: Session, batch: ImportBatch, account: Account, fmt: Stateme
     return preview
 
 
-def _checks(s: Session, res, account: Account, new_rows: list[dict]) -> list[dict]:
+def statement_balances(res) -> tuple[int | None, int | None]:
+    """Opening and closing balance of the statement: from the running balance column, or, for files
+    without one (most card statements), from the summary: closing = what is owed; opening = closing − rows."""
+    rows = res.rows
+    if rows and rows[0]["balance"] is not None:
+        return rows[0]["balance"] - rows[0]["amount"], rows[-1]["balance"]
+    if rows and rows[-1]["balance"] is not None:
+        return None, rows[-1]["balance"]
+    sm, net = res.summary or {}, sum(r["amount"] for r in rows)
+    opening, closing = sm.get("opening"), sm.get("closing")
+    if closing is None and opening is not None:
+        closing = opening + net
+    if opening is None and closing is not None:
+        opening = closing - net
+    return opening, closing
+
+
+def _checks(s: Session, res, account: Account, new_rows: list[dict], opening: int | None = None) -> list[dict]:
     checks = []
     rows = res.rows
     # 1. Row-by-row running balance
@@ -206,10 +223,20 @@ def _checks(s: Session, res, account: Account, new_rows: list[dict]) -> list[dic
             problems.append("debit count differs")
         if {"opening", "closing"} <= sm.keys() and sm["opening"] + credits - debits != sm["closing"]:
             problems.append("opening + credits − debits ≠ closing")
-        detail = (f"Opening {fmt_inr(sm.get('opening'))} + credits {fmt_inr(credits)} − debits {fmt_inr(debits)} = "
-                  f"{fmt_inr((sm.get('opening') or 0) + credits - debits)}, matches the closing balance in the file"
-                  if not problems else "; ".join(problems))
-        checks.append(_check("summary", "Statement total", "pass" if not problems else "fail", detail))
+        if problems:
+            detail = "; ".join(problems)
+        elif {"opening", "closing"} <= sm.keys():
+            detail = (f"Opening {fmt_inr(sm['opening'])} + credits {fmt_inr(credits)} − debits {fmt_inr(debits)} = "
+                      f"{fmt_inr(sm['opening'] + credits - debits)}, matches the closing balance in the file")
+        else:
+            parts = [f"{name} {fmt_inr(v)}" for name, key, v in (("debits", "debits", debits), ("credits", "credits", credits)) if key in sm]
+            detail = f"Rows add up to the statement's totals: {', '.join(parts) or 'no totals given'}"
+            if "due" in sm:
+                detail += f". Total due {fmt_inr(sm['due'])}"
+        if not ({"debits", "credits", "credit_count", "debit_count"} & sm.keys() or {"opening", "closing"} <= sm.keys()):
+            checks.append(_check("summary", "Statement total", "skip", "The summary has no totals to compare the rows with"))
+        else:
+            checks.append(_check("summary", "Statement total", "pass" if not problems else "fail", detail))
     else:
         checks.append(_check("summary", "Statement total", "skip", "This file has no summary block to compare against"))
 
@@ -217,7 +244,26 @@ def _checks(s: Session, res, account: Account, new_rows: list[dict]) -> list[dic
     last = s.scalars(select(Transaction).where(
         Transaction.source_account_id == account.id, Transaction.statement_balance.is_not(None))
         .order_by(Transaction.date.desc(), Transaction.seq.desc(), Transaction.id.desc())).first()
+    prev_batch = None
     if last is None:
+        prev_batch = s.scalars(select(ImportBatch).where(
+            ImportBatch.account_id == account.id, ImportBatch.status == "committed",
+            ImportBatch.closing_balance.is_not(None)).order_by(ImportBatch.period_to.desc(), ImportBatch.id.desc())).first()
+    if last is None and prev_batch is not None and new_rows:
+        # No running balance (card statements): this statement should start where the last one ended
+        if opening is None:
+            checks.append(_check("continuity", "Continuity", "skip", "This file has no balance or total to compare"))
+        else:
+            ended = f"{prev_batch.period_to:%d %b %Y}" if prev_batch.period_to else f"import #{prev_batch.id}"
+            ok = opening == prev_batch.closing_balance
+            checks.append(_check("continuity", "Continuity", "pass" if ok else "fail",
+                                 f"Your last statement ({ended}) closed at {fmt_inr(prev_batch.closing_balance)}; this one opens at the same balance."
+                                 if ok else
+                                 f"Your last statement ({ended}) closed at {fmt_inr(prev_batch.closing_balance)}, but this one opens at "
+                                 f"{fmt_inr(opening)}. A statement in between may be missing."))
+    elif last is None and prev_batch is not None:
+        checks.append(_check("continuity", "Continuity", "pass", "Nothing new in this file; everything was already imported"))
+    elif last is None:
         checks.append(_check("continuity", "Continuity", "skip", "First import for this account"))
     elif not new_rows:
         checks.append(_check("continuity", "Continuity", "pass", "Nothing new in this file; everything was already imported"))

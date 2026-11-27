@@ -37,11 +37,13 @@ class UnsupportedFile(ReadError):
 class Sheet:
     name: str
     rows: list[list] = field(default_factory=list)
+    # PDF only: [x0, x1] of every cell, in points from the page's left edge
+    xs: list[list[list[float]]] | None = None
 
 
 @dataclass
 class ReadResult:
-    kind: str  # xlsx | xls | csv | html
+    kind: str  # xlsx | xls | csv | html | pdf
     encrypted: bool
     sheets: list[Sheet]
 
@@ -148,6 +150,70 @@ def _read_text(data: bytes) -> tuple[str, list[Sheet]]:
     return "csv", [Sheet("csv", _trim(rows))]
 
 
+PDF_LAYOUT = {"char_margin": 1.0, "word_margin": 0.1, "line_margin": 0.3}
+
+
+def _read_pdf(data: bytes, password: str | None) -> tuple[bool, list[Sheet]]:
+    """A PDF becomes one sheet: each visual line is a row, each separate run of text on it a cell
+    (left to right), with the cell's x position kept so table columns can be lined up later."""
+    import logging
+
+    from pdfminer.high_level import extract_pages
+    from pdfminer.layout import LAParams, LTTextLine
+    from pdfminer.pdfdocument import PDFDocument, PDFPasswordIncorrect
+    from pdfminer.pdfparser import PDFParser
+
+    logging.getLogger("pdfminer").setLevel(logging.ERROR)  # font warnings are noise
+    encrypted = False
+    try:
+        PDFDocument(PDFParser(io.BytesIO(data)), password="")
+    except PDFPasswordIncorrect:
+        encrypted = True
+    except Exception as e:
+        raise UnsupportedFile(f"Could not read this PDF: {e}") from e
+    if encrypted and not password:
+        raise PasswordRequired("This file is password-protected")
+    use = password if encrypted else ""
+    rows, xs = [], []
+    try:
+        for page in extract_pages(io.BytesIO(data), password=use, laparams=LAParams(**PDF_LAYOUT)):
+            lines = []
+
+            def walk(o):
+                if isinstance(o, LTTextLine):
+                    txt = o.get_text().strip()
+                    if txt:
+                        lines.append((o.y0, o.x0, o.x1, txt))
+                elif hasattr(o, "__iter__"):
+                    for c in o:
+                        walk(c)
+
+            walk(page)
+            lines.sort(key=lambda l: (-l[0], l[1]))
+            cur_y, row = None, []
+            for y, x0, x1, txt in lines:
+                if cur_y is None or abs(cur_y - y) > 3:
+                    if row:
+                        row.sort(key=lambda c: c[0])
+                        rows.append([c[2] for c in row])
+                        xs.append([[round(c[0], 1), round(c[1], 1)] for c in row])
+                    cur_y, row = y, []
+                row.append((x0, x1, txt))
+            if row:
+                row.sort(key=lambda c: c[0])
+                rows.append([c[2] for c in row])
+                xs.append([[round(c[0], 1), round(c[1], 1)] for c in row])
+    except PDFPasswordIncorrect as e:
+        raise WrongPassword("The password did not open this file") from e
+    except ReadError:
+        raise
+    except Exception as e:
+        raise UnsupportedFile(f"Could not read this PDF: {e}") from e
+    if not rows:
+        raise UnsupportedFile("This PDF has no text to read. It may be a scanned image; scanned statements are not supported.")
+    return encrypted, [Sheet("pdf", rows, xs)]
+
+
 def read_file(data: bytes, password: str | None = None) -> ReadResult:
     if not data:
         raise UnsupportedFile("The file is empty")
@@ -179,7 +245,8 @@ def read_file(data: bytes, password: str | None = None) -> ReadResult:
             return ReadResult("xlsx", False, _read_xlsx(data))
         except Exception as e:
             raise UnsupportedFile(f"Could not read this Excel file: {e}") from e
-    if data.startswith(b"%PDF"):
-        raise UnsupportedFile("PDF statements are not supported yet (planned for phase 2). Please upload Excel or CSV.")
+    if data[:1024].lstrip().startswith(b"%PDF"):
+        encrypted, sheets = _read_pdf(data, password)
+        return ReadResult("pdf", encrypted, sheets)
     kind, sheets = _read_text(data)
     return ReadResult(kind, False, sheets)

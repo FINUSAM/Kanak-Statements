@@ -124,7 +124,8 @@ def dashboard(s: Session, month: str | None = None) -> dict:
         acc_rows.append({"id": a.id, "name": a.name, "kind": a.kind, "last4": a.last4,
                          "group": accounts[a.parent_id].name if a.parent_id else "",
                          "balance": bal.get(a.id, 0),
-                         "imported_to": last.period_to.isoformat() if last and last.period_to else None})
+                         "imported_to": last.period_to.isoformat() if last and last.period_to else None,
+                         "card": card_status(s, a, last) if a.kind == "credit_card" else None})
     return {
         "month": start.strftime("%Y-%m"), "month_label": start.strftime("%B %Y"),
         "net_worth": net_worth, "income": cur["income"], "expense": cur["expense"],
@@ -133,6 +134,35 @@ def dashboard(s: Session, month: str | None = None) -> dict:
         "to_review": to_review, "series": series, "spending": spending, "accounts": acc_rows,
         "health": health(s, accounts, bal),
     }
+
+
+def card_status(s: Session, acc: Account, last: ImportBatch | None) -> dict | None:
+    """What the latest card statement asked for and how much has been paid since it closed."""
+    if last is None or not last.preview:
+        return None
+    sm, meta = last.preview.get("summary") or {}, last.preview.get("meta") or {}
+    due = sm.get("due")
+    if due is None and last.closing_balance is not None:
+        due = max(0, -last.closing_balance)
+    if due is None:
+        return None
+    paid = 0
+    if last.period_to:
+        q = (select(Line.amount).join(Transaction, Transaction.id == Line.transaction_id)
+             .where(Line.account_id == acc.id, Line.amount > 0, Transaction.date > last.period_to))
+        paid = sum(s.scalars(q))
+    due_date = meta.get("due_date")
+    left = max(0, due - paid)
+    if left == 0:
+        state = "paid"
+    elif due_date and date.fromisoformat(due_date) < date.today():
+        state = "overdue"
+    elif paid and paid >= (sm.get("min_due") or due):
+        state = "min_paid"
+    else:
+        state = "due"
+    return {"statement_to": last.period_to.isoformat() if last.period_to else None, "due": due,
+            "min_due": sm.get("min_due"), "due_date": due_date, "paid": paid, "left": left, "state": state}
 
 
 def health(s: Session, accounts: dict, bal: dict) -> list[dict]:
@@ -146,7 +176,8 @@ def health(s: Session, accounts: dict, bal: dict) -> list[dict]:
         name = accounts[acc_id].name
         covered_to = None
         for b in bs:
-            if covered_to and b.period_from and b.period_from > covered_to + timedelta(days=1):
+            continuous = any(c["key"] == "continuity" and c["status"] == "pass" for c in (b.checks or []))
+            if covered_to and b.period_from and b.period_from > covered_to + timedelta(days=1) and not continuous:
                 items.append({"level": "bad", "title": f"{name}: statements missing",
                               "detail": f"Nothing imported between {covered_to:%d %b %Y} and {b.period_from:%d %b %Y}."})
             if b.period_to:
@@ -168,6 +199,19 @@ def health(s: Session, accounts: dict, bal: dict) -> list[dict]:
             elif not failed:
                 items.append({"level": "ok", "title": f"{name}: balances agree",
                               "detail": f"Ledger matches the last statement balance on {last.date:%d %b %Y}."})
+        else:
+            # No running balance (card statements): compare the ledger on the statement's closing day
+            b = next((x for x in reversed(bs) if x.closing_balance is not None and x.period_to), None)
+            if b is not None:
+                at = ledger.balances(s, end=b.period_to).get(acc_id, 0)
+                if at != b.closing_balance:
+                    items.append({"level": "warn", "title": f"{name}: ledger and statement differ",
+                                  "detail": f"On {b.period_to:%d %b %Y} the statement says {b.closing_balance / 100:,.2f}, "
+                                            f"the ledger says {at / 100:,.2f}. Check the opening balance, a missing statement, "
+                                            "or a payment recorded on the wrong date."})
+                elif not failed:
+                    items.append({"level": "ok", "title": f"{name}: balances agree",
+                                  "detail": f"Ledger matches the statement total on {b.period_to:%d %b %Y}."})
     pending = s.scalar(select(func.count()).select_from(Transaction).where(Transaction.status == "transfer_pending"))
     if pending:
         items.append({"level": "warn", "title": f"{pending} transfer(s) need an account",

@@ -29,7 +29,48 @@ def sync_builtin_formats(s: Session) -> None:
     s.commit()
 
 
+def _validate_lines(spec: dict) -> list[str]:
+    import re
+    errors = []
+    ps = spec.get("pdf") or {}
+    shapes = ps.get("records") or ([ps["record"]] if ps.get("record") else [])
+    if not shapes:
+        return ["A lines-mode PDF format needs 'pdf.record': a list of regexes, one per line of a transaction"]
+    groups = set()
+    for shape in shapes:
+        for pat in shape:
+            try:
+                groups |= set(re.compile(pat).groupindex)
+            except re.error as e:
+                errors.append(f"Bad regex {pat!r}: {e}")
+    for g in ("date", "amount"):
+        if not errors and g not in groups:
+            errors.append(f"The record regexes need a (?P<{g}>...) group")
+    for key in ("ignore",):
+        for pat in ps.get(key, []):
+            try:
+                re.compile(pat)
+            except re.error as e:
+                errors.append(f"Bad regex in {key} {pat!r}: {e}")
+    for key in ("credit_if", "debit_if", "continuation"):
+        if ps.get(key):
+            try:
+                re.compile(ps[key])
+            except re.error as e:
+                errors.append(f"Bad regex in {key}: {e}")
+    for sec in ps.get("sections", []):
+        try:
+            re.compile(sec.get("match", ""))
+        except re.error as e:
+            errors.append(f"Bad regex in sections: {e}")
+        if sec.get("sign", "debit") not in ("debit", "credit"):
+            errors.append("A section's sign must be 'debit' or 'credit'")
+    return errors
+
+
 def validate_spec(spec: dict) -> list[str]:
+    if (spec.get("pdf") or {}).get("mode") == "lines":
+        return _validate_lines(spec)
     errors = []
     for k in REQUIRED_KEYS:
         if not spec.get(k):

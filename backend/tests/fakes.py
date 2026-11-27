@@ -94,3 +94,182 @@ def generic_csv() -> bytes:
         "End of statement",
     ]
     return ("\r\n".join(lines)).encode()
+
+
+# ---------- PDFs ----------
+# A tiny PDF writer: Helvetica text at given positions, optional RC4 password (PDF 1.4 "standard
+# security handler", revision 2). Enough for pdfminer to read the same way it reads bank PDFs.
+
+_PAD = bytes.fromhex("28BF4E5E4E758A4164004E56FFFA01082E2E00B6D0683E802F0CA9FE6453697A")
+_SPECIAL = {"₹": 0x80, "…": 0x85, "•": 0x95, "’": 0x92}  # ₹ … • ’
+
+
+def _rc4(key: bytes, data: bytes) -> bytes:
+    s, j = list(range(256)), 0
+    for i in range(256):
+        j = (j + s[i] + key[i % len(key)]) % 256
+        s[i], s[j] = s[j], s[i]
+    out, i, j = bytearray(), 0, 0
+    for b in data:
+        i = (i + 1) % 256
+        j = (j + s[i]) % 256
+        s[i], s[j] = s[j], s[i]
+        out.append(b ^ s[(s[i] + s[j]) % 256])
+    return bytes(out)
+
+
+def _pdf_text(t: str) -> bytes:
+    raw = bytes(_SPECIAL.get(ch, ord(ch) if ord(ch) < 256 else 0x3F) for ch in t)
+    return raw.replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
+
+
+def make_pdf(pages: list[list[tuple[float, float, str]]], size=(270, 607), font_size=9,
+             password: str | None = None) -> bytes:
+    """pages: [(x, y, text), ...] per page, y from the bottom. Returns PDF bytes."""
+    import hashlib
+
+    cmap = ("/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /K def "
+            "1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfrange <20> <7E> <0020> endbfrange "
+            f"{len(_SPECIAL)} beginbfchar " + " ".join(f"<{c:02X}> <{ord(ch):04X}>" for ch, c in _SPECIAL.items())
+            + " endbfchar endcmap CMapName currentdict /CMap defineresource pop end end").encode()
+    objs: list[bytes | None] = [None, None, None, None]  # 1 catalog, 2 pages, 3 font, 4 cmap
+    page_ids = []
+    for items in pages:
+        content = b"".join(b"BT /F1 %d Tf %.1f %.1f Td (%s) Tj ET\n" % (font_size, x, y, _pdf_text(t)) for x, y, t in items)
+        objs.append(("stream", content))
+        cid = len(objs)
+        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {size[0]} {size[1]}] "
+                    f"/Resources << /Font << /F1 3 0 R >> >> /Contents {cid} 0 R >>".encode())
+        page_ids.append(len(objs))
+    objs[0] = b"<< /Type /Catalog /Pages 2 0 R >>"
+    objs[1] = f"<< /Type /Pages /Kids [{' '.join(f'{i} 0 R' for i in page_ids)}] /Count {len(page_ids)} >>".encode()
+    objs[2] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /ToUnicode 4 0 R >>"
+    objs[3] = ("stream", cmap)
+
+    file_id = hashlib.md5(b"kanak-test").digest()
+    key = None
+    if password is not None:
+        pad = lambda pw: (pw.encode("latin-1") + _PAD)[:32]  # noqa: E731
+        o = _rc4(hashlib.md5(pad(password + "-owner")).digest()[:5], pad(password))
+        p = (-4).to_bytes(4, "little", signed=True)
+        key = hashlib.md5(pad(password) + o + p + file_id).digest()[:5]
+        u = _rc4(key, _PAD)
+        objs.append(f"<< /Filter /Standard /V 1 /R 2 /Length 40 /P -4 /O <{o.hex()}> /U <{u.hex()}> >>".encode())
+    enc_id = len(objs) if password is not None else None
+
+    out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets = []
+    for n, body in enumerate(objs, start=1):
+        offsets.append(len(out))
+        if isinstance(body, tuple):
+            data = body[1]
+            if key is not None:
+                data = _rc4(hashlib.md5(key + n.to_bytes(3, "little") + b"\0\0").digest()[:10], data)
+            body = b"<< /Length %d >>\nstream\n" % len(data) + data + b"\nendstream"
+        out += b"%d 0 obj\n" % n + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+    out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    trailer = f"<< /Size {len(objs) + 1} /Root 1 0 R /ID [<{file_id.hex()}> <{file_id.hex()}>]"
+    trailer += f" /Encrypt {enc_id} 0 R >>" if enc_id else " >>"
+    out += b"trailer\n" + trailer.encode() + b"\nstartxref\n%d\n%%%%EOF\n" % xref
+    return bytes(out)
+
+
+def _rupees(paise: int, decimals: bool = False) -> str:
+    r, ps = divmod(abs(paise), 100)
+    s = f"{r:,}"
+    return f"₹{s}.{ps:02d}" if decimals or ps else f"₹{s}"
+
+
+def slice_card_pdf(spends: list[tuple[date, str, int]], credits: list[tuple[date, str, int]] = (),
+                   due: int | None = None, last4: str = "4321", period: str = "13 OCT - 12 NOV",
+                   due_on: str = "28 Nov", password: str | None = None) -> bytes:
+    """Mirrors the slice credit card PDF: a summary page, then one 3-line block per transaction
+    (merchant + amount / avatar letter / date and channel), 10 per page. Amounts are positive paise."""
+    total_sp, total_cr = sum(a for _, _, a in spends), sum(a for _, _, a in credits)
+    due = total_sp - total_cr if due is None else due
+    pages = [[
+        (18, 534, "TEST's"), (18, 516, "Credit card statement"),
+        (18, 494, "X X X X   X X X X   X X X X   " + " ".join(last4)), (18, 473, period),
+        (37, 412, _rupees(due, True)), (188, 412, "Repay"), (37, 400, f"Due on {due_on}"),
+        (18, 349, "Statement summary"),
+        (18, 320, "Spends"), (200, 320, _rupees(total_sp, True)),
+        (18, 293, "Refunds & repayments"), (220, 293, _rupees(total_cr, True)),
+        (18, 254, "Interest"), (226, 254, "₹0.00"), (18, 227, "Surcharge"), (226, 227, "₹0.00"),
+        (18, 184, "Total amount due"), (190, 184, _rupees(due, True)),
+        (18, 169, f"Min amount due {_rupees(due // 20, True)}"),
+    ]]
+    for title, rows in (("Spends", spends), ("Refunds & repayments", credits)):
+        rows = sorted(rows, key=lambda r: r[0], reverse=True)  # newest first, like the app
+        for start in range(0, len(rows), 10):
+            page, y = [(18, 578, title)], 543
+            for d, name, amt in rows[start:start + 10]:
+                shown = name if len(name) <= 15 else name[:15] + "…"
+                page += [(57, y, shown), (222, y, _rupees(amt)), (28, y - 9, name[0].upper()),
+                         (57, y - 16, f"{d.day} {d:%b} '{d:%y} • UPI")]
+                y -= 56
+            pages.append(page)
+    pages.append([(18, 578, "GST details"), (18, 549, "IGST"), (236, 549, "₹0"),
+                  (18, 449, "monies"), (57, 414, "Earned"), (213, 414, "1,234")])
+    pages.append([(18, 578, "Glossary"), (18, 549, "Payment obligations"),
+                  (18, 528, "The Total Amount Due is the full outstanding balance on your slice card.")])
+    return make_pdf(pages, password=password)
+
+
+def table_card_pdf(rows: list[tuple[date, str, int]], password: str | None = None, per_page: int = 4) -> bytes:
+    """A classic table-style card statement on A4: header repeated on each page, long
+    descriptions wrapped onto a second line, amounts with Dr / Cr. rows: (date, details, +in/-out paise)."""
+    pages = []
+    for start in range(0, len(rows), per_page):
+        page = [(40, 800, "TEST BANK CREDIT CARD STATEMENT"), (40, 780, "Card No: 5555 XXXX XXXX 9876"),
+                (40, 760, "Statement Period : 01/09/2026 To 30/09/2026"),
+                (40, 720, "Date"), (120, 720, "Transaction Details"), (430, 720, "Amount (Rs.)")]
+        y = 700
+        for d, details, amt in rows[start:start + per_page]:
+            first, rest = details[:40], details[40:]
+            r, ps = divmod(abs(amt), 100)
+            page += [(40, y, d.strftime("%d/%m/%Y")), (120, y, first), (430, y, f"{r:,}.{ps:02d} {'Cr' if amt > 0 else 'Dr'}")]
+            if rest:
+                y -= 12
+                page.append((120, y, rest))
+            y -= 20
+        page.append((260, 40, f"Page {start // per_page + 1}"))
+        pages.append(page)
+    pages[-1].append((40, 300, "End of Statement"))
+    return make_pdf(pages, size=(595, 842), password=password)
+
+
+def axis_card_pdf(rows: list[tuple[date, str, int]], opening_due: int, month: str = "Oct 2026",
+                  due_date: str = "09 Nov '26", last4: str = "4321", password: str | None = "TEST1234") -> bytes:
+    """Mirrors the Axis credit card PDF: payment summary with each value under its label, then a
+    Date / Transaction Details / Amount (INR) / Debit/Credit table, newest first, then an active-loans
+    page. rows: (date, details, +in/-out paise). opening_due: what was owed before these rows."""
+    def inr(p):
+        r, ps = divmod(abs(p), 100)
+        s = str(r)
+        if len(s) > 3:  # Indian grouping: 1,15,000
+            head, tail = s[:-3], s[-3:]
+            head = ",".join([head[max(0, i - 2):i] for i in range(len(head), 0, -2)][::-1])
+            s = f"{head},{tail}"
+        return f"₹ {s}.{ps:02d}"
+
+    due = opening_due - sum(a for _, _, a in rows)
+    page = [(279, 790, "TestOil Axis Bank Credit Card Monthly Statement"), (48, 770, "TEST PERSON"),
+            (48, 758, "SOME STREET,"), (48, 746, "SOMEWHERE 600001"), (369, 746, f"Credit Card Number: 5555XXXXXXXX{last4}"),
+            (261, 720, "Payment Summary"),
+            (55, 700, "Total Payment Due"), (222, 700, "Minimum Payment Due"), (388, 700, "Payment Due Date"),
+            (55, 686, inr(due)), (222, 686, inr(max(due // 20, 0))), (388, 686, due_date),
+            (55, 666, "Selected Statement Month"), (222, 666, "Credit Limit"), (388, 666, "Opening Balance"),
+            (55, 652, month), (222, 652, inr(10_000_000)), (388, 652, inr(opening_due)),
+            (254, 626, "Transaction Summary"),
+            (52, 606, "Date"), (152, 606, "Transaction Details"), (352, 606, "Amount (INR)"), (452, 606, "Debit/Credit")]
+    y = 588
+    for d, details, amt in sorted(rows, key=lambda r: r[0], reverse=True):
+        page += [(52, y, f"{d:%d %b} '{d:%y}"), (152, y, details), (352, y, inr(amt)), (452, y, "Credit" if amt > 0 else "Debit")]
+        y -= 18
+    page += [(240, y - 10, "**End of Transaction Summary**"), (528, 40, "Page 1 of 2")]
+    loans = [(252, 760, "Active Loans Summary"), (52, 740, "S.No"), (90, 740, "Loan Type"), (161, 740, "Transaction Details"),
+             (284, 740, "Loan Amount"), (53, 720, "1"), (162, 720, "SHOP"), (286, 720, "₹12000.00"),
+             (239, 700, "**End of Active Loans Summary**"), (528, 40, "Page 2 of 2")]
+    return make_pdf([page, loans], size=(595, 842), password=password)

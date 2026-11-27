@@ -37,7 +37,7 @@ export default function Formats() {
               {(data ?? []).map((f: any) => (
                 <tr key={f.id} className={`click${f.id === selId ? " sel" : ""}`} onClick={() => { setSelId(f.id); setEdit(null); }}>
                   <td><b>{f.name}</b> <span className="pill">v{f.version}</span><div className="small">{f.builtin ? <span className="mut">Built-in</span> : <span className="pill y">Custom</span>}</div></td>
-                  <td className="small">{STYLE_LABEL[f.spec.amount_style] ?? f.spec.amount_style}</td>
+                  <td className="small">{isLines(f.spec) ? "Line records (PDF)" : STYLE_LABEL[f.spec.amount_style] ?? f.spec.amount_style}</td>
                   <td className="mono">{(f.spec.date_formats ?? []).join(", ").replace(/%/g, "").replace(/d/g, "DD").replace(/m/g, "MM").replace(/Y/g, "YYYY").replace(/y/g, "YY").replace(/b/g, "Mon")}</td>
                   <td className="small">{f.used_by.join(", ") || <span className="mut">—</span>}</td>
                   <td onClick={(e) => e.stopPropagation()}>
@@ -55,7 +55,12 @@ export default function Formats() {
           <div className="card">
             <h2>{sel.name} · v{sel.version}</h2>
             {sel.notes && <p className="small mut" style={{ marginTop: -6 }}>{sel.notes}</p>}
-            {edit === null ? (
+            {edit === null && isLines(sel.spec) ? (
+              <>
+                <LinesSpec spec={sel.spec} />
+                {!sel.builtin && <div className="foot"><button className="btn" onClick={() => setEdit(JSON.stringify(sel.spec, null, 2))}>Edit as JSON</button></div>}
+              </>
+            ) : edit === null ? (
               <>
                 <table className="small"><tbody>
                   <tr><td className="mut">Detected by</td><td>{sel.spec.header.map((h: string) => <span key={h} className="pill y" style={{ margin: "0 4px 4px 0" }}>{h}</span>)}
@@ -65,8 +70,9 @@ export default function Formats() {
                   {sel.spec.stop_at?.length > 0 && <tr><td className="mut">Stop at</td><td className="mono">{sel.spec.stop_at.join(", ")}</td></tr>}
                   <tr><td className="mut">Amounts</td><td>{STYLE_LABEL[sel.spec.amount_style]}{sel.spec.invert_sign && " · signs flipped"} · stored as paise</td></tr>
                   <tr><td className="mut">Duplicate key</td><td>{(sel.spec.dedupe ?? []).join(" + ")}</td></tr>
-                  {sel.spec.meta && Object.keys(sel.spec.meta).length > 0 && <tr><td className="mut">Reads from top rows</td><td>{Object.values(sel.spec.meta).join(" · ")}</td></tr>}
+                  {sel.spec.meta && Object.keys(sel.spec.meta).length > 0 && <tr><td className="mut">Reads from top rows</td><td>{Object.entries(sel.spec.meta).map(([k, v]) => metaLabel(k, v)).join(" · ")}</td></tr>}
                   {sel.spec.summary?.anchor && <tr><td className="mut">Summary check</td><td>Totals under “{sel.spec.summary.anchor}”</td></tr>}
+                  {sel.spec.summary?.style === "pairs" && <tr><td className="mut">Summary check</td><td>{summaryLabel(sel.spec.summary.fields)}</td></tr>}
                 </tbody></table>
                 <h2 style={{ marginTop: 14 }}>Column mapping</h2>
                 <table className="small"><thead><tr><th>File column</th><th>Becomes</th></tr></thead><tbody>
@@ -87,6 +93,42 @@ export default function Formats() {
           </div>
         )}
       </div>
+    </>
+  );
+}
+
+const isLines = (spec: any) => spec?.pdf?.mode === "lines";
+
+function metaLabel(key: string, v: any): string {
+  return typeof v === "string" ? v : v?.label ?? `${key} (pattern)`;
+}
+
+function summaryLabel(fields: Record<string, string | string[]>): string {
+  return Object.entries(fields ?? {}).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(" + ") : v}`).join(" · ");
+}
+
+/** Read-only view of a PDF format that matches each transaction as one or more lines. */
+function LinesSpec({ spec }: { spec: any }) {
+  const pdf = spec.pdf ?? {};
+  const shapes: string[][] = pdf.records ?? (pdf.record ? [pdf.record] : []);
+  return (
+    <>
+      <table className="small"><tbody>
+        <tr><td className="mut">Layout</td><td>PDF, not a table: each transaction is {shapes[0]?.length ?? 1} line{shapes[0]?.length === 1 ? "" : "s"} matched by patterns</td></tr>
+        {spec.detect?.text_any && <tr><td className="mut">Detected by</td><td>Lines in this layout + text “{spec.detect.text_any.join("” or “")}”</td></tr>}
+        {pdf.ignore?.length > 0 && <tr><td className="mut">Ignored lines</td><td className="mono">{pdf.ignore.join("  ·  ")}</td></tr>}
+        {pdf.sections?.length > 0 && <tr><td className="mut">Sections</td><td>{pdf.sections.map((s: any) => <div key={s.match}><span className="mono">{s.match}</span> → {s.sign === "credit" ? "money in" : "money out"}</div>)}</td></tr>}
+        <tr><td className="mut">Otherwise</td><td>{pdf.default_sign === "credit" ? "money in" : "money out"}{pdf.credit_if && <> · money in when <span className="mono">{pdf.credit_if}</span></>}</td></tr>
+        {spec.stop_at?.length > 0 && <tr><td className="mut">Stop at</td><td className="mono">{spec.stop_at.join(", ")}</td></tr>}
+        <tr><td className="mut">Duplicate key</td><td>{(spec.dedupe ?? []).join(" + ")}</td></tr>
+        {spec.meta && Object.keys(spec.meta).length > 0 && <tr><td className="mut">Reads</td><td>{Object.entries(spec.meta).map(([k, v]) => metaLabel(k, v)).join(" · ")}</td></tr>}
+        {spec.summary?.style === "pairs" && <tr><td className="mut">Summary check</td><td>{summaryLabel(spec.summary.fields)}</td></tr>}
+      </tbody></table>
+      <h2 style={{ marginTop: 14 }}>Line patterns</h2>
+      {shapes.map((shape, i) => (
+        <ol key={i} className="small mono" style={{ paddingLeft: 18 }}>{shape.map((p) => <li key={p} style={{ wordBreak: "break-all", whiteSpace: "pre-wrap" }}>{p}</li>)}</ol>
+      ))}
+      <p className="small mut">Named groups (date, description, amount, …) say which part of a line becomes which field. See docs/formats.md.</p>
     </>
   );
 }

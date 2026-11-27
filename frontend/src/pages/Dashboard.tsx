@@ -85,7 +85,7 @@ export default function Dashboard() {
             <tbody>
               {d.accounts.map((a: any) => (
                 <tr key={a.id}>
-                  <td><Link to={`/transactions?account=${a.id}`} style={{ color: "inherit" }}>{a.name}</Link>{a.last4 && <span className="mut"> ••{a.last4}</span>}</td>
+                  <td><Link to={`/transactions?account=${a.id}`} style={{ color: "inherit" }}>{a.name}</Link>{a.last4 && <span className="mut"> ••{a.last4}</span>}{a.card && <CardLine c={a.card} />}</td>
                   <td className="mut">{a.group}</td>
                   <td className="mut">{a.imported_to ? fdate(a.imported_to, true) : a.kind === "cash" ? "manual" : "—"}</td>
                   <td className={`num ${a.balance < 0 ? "neg" : ""}`}>{inr(a.balance)}</td>
@@ -106,6 +106,25 @@ export default function Dashboard() {
         </div>
       </div>
     </>
+  );
+}
+
+const CARD_STATE: Record<string, [string, string]> = {
+  paid: ["g", "Paid"], min_paid: ["y", "Minimum paid"], due: ["y", "Due"], overdue: ["r", "Overdue"],
+};
+
+/** Under a card's balance: what its last statement asked for and what has been paid since. */
+function CardLine({ c }: { c: any }) {
+  const [cls, label] = CARD_STATE[c.state] ?? ["", c.state];
+  return (
+    <div className="small" style={{ fontWeight: 400, marginTop: 3, whiteSpace: "normal", minWidth: 160 }}>
+      <span className={`pill ${cls}`}>{label}</span>{" "}
+      <span className="mut">
+        {c.state === "paid" ? <>statement {inr(c.due)} cleared</> : <>{inr(c.left)} left of {inr(c.due)}</>}
+        {c.due_date && c.state !== "paid" && <> · by {fdate(c.due_date, true)}</>}
+        {c.min_due != null && c.state === "due" && <> · min {inr(c.min_due)}</>}
+      </span>
+    </div>
   );
 }
 

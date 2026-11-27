@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import ledger
-from .models import Account, Line, Transaction, TransferRejection
+from .models import Account, ImportBatch, Line, Transaction, TransferRejection
 
 WINDOW_DAYS = 3
 OPEN = ("uncategorized", "transfer_pending")
@@ -25,12 +25,26 @@ def _summ(t: Transaction, accounts: dict) -> dict:
             "amount": t.source_amount, "status": t.status}
 
 
+def _card_dues(s: Session, accounts: dict) -> dict[int, set[int]]:
+    """Card account -> the total due of each of its statements (paying exactly that is a strong hint)."""
+    cards = [a.id for a in accounts.values() if a.kind == "credit_card"]
+    out: dict[int, set[int]] = {}
+    if not cards:
+        return out
+    for b in s.scalars(select(ImportBatch).where(ImportBatch.account_id.in_(cards), ImportBatch.status == "committed")):
+        due = ((b.preview or {}).get("summary") or {}).get("due")
+        if due:
+            out.setdefault(b.account_id, set()).add(due)
+    return out
+
+
 def suggestions(s: Session) -> list[dict]:
     accounts = {a.id: a for a in s.scalars(select(Account))}
     rejected = {(r.a_id, r.b_id) for r in s.scalars(select(TransferRejection))}
     open_txns = list(s.scalars(select(Transaction).where(Transaction.status.in_(OPEN), Transaction.source_account_id.is_not(None))
                                .order_by(Transaction.date)))
     out, used = [], set()
+    card_dues = _card_dues(s, accounts)
 
     # A) two open statement rows that mirror each other
     by_amount: dict[int, list[Transaction]] = {}
@@ -55,6 +69,11 @@ def suggestions(s: Session) -> list[dict]:
                 if hits:
                     score += 20
                     reasons.append(f"“{hits[0]}” appears in the {accounts[x.source_account_id].name} description")
+                    break
+            for x in (a, b):
+                if abs(x.source_amount) in card_dues.get(x.source_account_id, ()):
+                    score += 20
+                    reasons.append(f"Pays the full amount due on {accounts[x.source_account_id].name}")
                     break
             if "transfer_pending" in (a.status, b.status):
                 score += 10

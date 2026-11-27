@@ -1,0 +1,245 @@
+"""PDF statements: the reader, line-record and table layouts, card checks. All files are synthetic."""
+from datetime import date
+
+from kanak.formats import engine
+from kanak.readers import PasswordRequired, WrongPassword, read_file
+
+from .conftest import new_account
+from .fakes import sbi_like, slice_card_pdf, table_card_pdf
+
+OCT_NOV = [
+    (date(2026, 11, 12), "Tea stall", 3500),
+    (date(2026, 11, 10), "Green grocery shop", 15950),
+    (date(2026, 11, 10), "Tea stall", 3500),
+    (date(2026, 10, 20), "Petrol pump", 100000),
+] + [(date(2026, 10, 14 + i), f"Shop {i}", 1000 * (i + 1)) for i in range(9)]  # 13 rows: two pages of spends
+SPENT = sum(a for _, _, a in OCT_NOV)
+
+
+def upload(client, data, name="statement.pdf", **form):
+    return client.post("/api/imports", files={"file": (name, data, "application/pdf")}, data=form)
+
+
+def preview(client, up, account_id, fmt=None):
+    fmt = fmt or up["detections"][0]["format_id"]
+    r = client.post(f"/api/imports/{up['batch_id']}/preview", json={"account_id": account_id, "format_id": fmt})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def checks(p):
+    return {c["key"]: c for c in p["checks"]}
+
+
+def test_slice_card_pdf_is_detected_parsed_and_checked(client):
+    card = new_account(client, "Liabilities › Credit cards", "slice card", kind="credit_card")
+    r = upload(client, slice_card_pdf(OCT_NOV, last4="4321"))
+    assert r.status_code == 200, r.text
+    up = r.json()
+    assert up["file_kind"] == "pdf"
+    top = up["detections"][0]
+    assert top["name"] == "slice · Credit card (PDF)" and top["score"] == 100
+    assert "slice · Savings" not in [d["name"] for d in up["detections"]]
+
+    p = preview(client, up, card)
+    assert p["rows_found"] == 13
+    dates = [r["date"] for r in p["rows"]]
+    assert dates == sorted(dates) and dates[0] == "2026-10-14"
+    assert all(r["amount"] < 0 for r in p["rows"])
+    assert sum(r["amount"] for r in p["rows"]) == -SPENT
+    assert {r["description"] for r in p["rows"]} >= {"Tea stall", "Green grocery s", "Petrol pump"}  # "…" removed
+    c = checks(p)
+    assert c["summary"]["status"] == "pass", c["summary"]
+    assert c["account"]["status"] == "warn" and "4321" in c["account"]["detail"]
+    assert (p["period_from"], p["period_to"]) == ("2026-10-13", "2026-11-12")  # year taken from the rows
+    assert p["meta"]["due_date"] == "2026-11-28"
+    assert p["summary"]["due"] == SPENT and p["summary"]["min_due"] == SPENT // 20
+    assert p["closing_balance"] == -SPENT and p["opening_balance"] == 0
+
+    res = client.post(f"/api/imports/{up['batch_id']}/commit").json()
+    assert res["imported"] == 13
+    # the same file again: everything is a duplicate (same day, same shop, same amount is kept twice)
+    p2 = preview(client, upload(client, slice_card_pdf(OCT_NOV, last4="4321")).json(), card)
+    assert p2["rows_new"] == 0 and p2["rows_duplicate"] == 13
+
+    dash = client.get("/api/dashboard?month=2026-11").json()
+    row = next(a for a in dash["accounts"] if a["id"] == card)
+    assert row["balance"] == -SPENT
+    assert row["card"]["due"] == SPENT and row["card"]["left"] == SPENT and row["card"]["due_date"] == "2026-11-28"
+    assert any(h["title"] == "slice card: balances agree" for h in dash["health"])
+
+
+def test_card_payment_pairs_and_next_statement_continues(client):
+    card = new_account(client, "Liabilities › Credit cards", "slice card", kind="credit_card")
+    sbi = new_account(client, "Assets › Bank accounts", "SBI Savings")
+    up = upload(client, slice_card_pdf(OCT_NOV)).json()
+    preview(client, up, card)
+    client.post(f"/api/imports/{up['batch_id']}/commit")
+
+    # pay the bill from the bank, and the next card statement shows the repayment
+    bank = sbi_like([(date(2026, 11, 20), " WDL TFR   UPI/DR/700000000001/slice/NESF/cc@slice/Paym   0000000000001 AT 00001 SAMPLE", -SPENT)],
+                    1_000_000, period=("01-11-2026", "30-11-2026"))
+    b = client.post("/api/imports", files={"file": ("Email_Statement.xlsx", bank, "application/octet-stream")}).json()
+    preview(client, b, sbi)
+    client.post(f"/api/imports/{b['batch_id']}/commit")
+
+    dec = [(date(2026, 12, 2), "Bakery", 25000)]
+    nxt = slice_card_pdf(dec, credits=[(date(2026, 11, 21), "Repayment", SPENT)], due=25000, period="13 NOV - 12 DEC", due_on="28 Dec")
+    up2 = upload(client, nxt).json()
+    p = preview(client, up2, card)
+    assert [r["amount"] for r in p["rows"]] == [SPENT, -25000]  # the refunds section is money in
+    c = checks(p)
+    assert c["summary"]["status"] == "pass"
+    assert c["continuity"]["status"] == "pass", c["continuity"]  # opens where the last statement closed
+    client.post(f"/api/imports/{up2['batch_id']}/commit")
+
+    sugg = client.get("/api/transfers/suggestions").json()
+    pair = next(x for x in sugg if {x["a"]["account_id"], x["b"]["account_id"]} == {card, sbi})
+    assert any("full amount due" in r for r in pair["reasons"])
+
+
+def test_missing_card_statement_breaks_continuity(client):
+    card = new_account(client, "Liabilities › Credit cards", "slice card", kind="credit_card")
+    up = upload(client, slice_card_pdf(OCT_NOV)).json()
+    preview(client, up, card)
+    client.post(f"/api/imports/{up['batch_id']}/commit")
+    # skip a month: this statement's opening (previous due 500) is not where the last one closed
+    later = slice_card_pdf([(date(2027, 1, 3), "Bakery", 25000)], due=75000, period="13 DEC - 12 JAN", due_on="28 Jan")
+    p = preview(client, upload(client, later).json(), card)
+    assert checks(p)["continuity"]["status"] == "fail"
+
+
+def test_password_protected_pdf(client):
+    card = new_account(client, "Liabilities › Credit cards", "slice card", kind="credit_card")
+    data = slice_card_pdf(OCT_NOV, password="cardpw")
+    assert upload(client, data).json()["code"] == "password_required"
+    assert upload(client, data, password="nope").json()["code"] == "wrong_password"
+    r = upload(client, data, password="cardpw", account_id=str(card), remember="true").json()
+    assert r["password_protected"] and r["password_saved"]
+    r = upload(client, data, account_id=str(card)).json()
+    assert r["used_saved_password"] and r["detections"][0]["name"] == "slice · Credit card (PDF)"
+
+
+def test_reader_password_errors_and_plain_pdf():
+    data = slice_card_pdf(OCT_NOV[:2], password="x1")
+    for pw, err in ((None, PasswordRequired), ("bad", WrongPassword)):
+        try:
+            read_file(data, pw)
+            raise AssertionError("should have failed")
+        except err:
+            pass
+    rr = read_file(data, "x1")
+    assert rr.kind == "pdf" and rr.encrypted and rr.sheets[0].xs
+    plain = read_file(slice_card_pdf(OCT_NOV[:2]), "typed-anyway")
+    assert not plain.encrypted  # an unprotected PDF ignores a typed password
+
+
+TABLE_ROWS = [
+    (date(2026, 9, 2), "AMAZON PAY INDIA PRIVATE LIMITED BANGALORE IN", -123456),
+    (date(2026, 9, 5), "PAYMENT RECEIVED - THANK YOU", 50000),
+    (date(2026, 9, 9), "SWIGGY", -45000),
+    (date(2026, 9, 12), "FUEL SURCHARGE REVERSAL", 1000),
+    (date(2026, 9, 20), "IRCTC WEB BOOKING NEW DELHI RAILWAY RESERVATION", -99900),
+]
+TABLE_SPEC = {
+    "header": ["Date", "Transaction Details", "Amount (Rs.)"],
+    "columns": {"date": "Date", "description": "Transaction Details", "amount": "Amount (Rs.)"},
+    "amount_style": "amount_drcr_suffix", "date_formats": ["%d/%m/%Y"], "stop_at": ["End of Statement"],
+    "description": {"join_lines": "nospace"},
+    "meta": {"account_number": "Card No", "period": "Statement Period"},
+    "dedupe": ["date", "amount", "description"],
+}
+
+
+def test_table_pdf_lines_up_columns_and_joins_wrapped_text():
+    rr = read_file(table_card_pdf(TABLE_ROWS, per_page=2))
+    res = engine.parse(rr.sheets, TABLE_SPEC)
+    assert [(r["date"], r["amount"]) for r in res.rows] == [(d.isoformat(), a) for d, _, a in TABLE_ROWS]
+    assert res.rows[0]["description"] == TABLE_ROWS[0][1]  # the wrapped tail is joined back on
+    assert res.rows[4]["description"] == TABLE_ROWS[4][1]
+    assert res.meta["account_last4"] == "9876" and res.meta["period_to"] == "2026-09-30"
+    assert not any("Amount" in str(s["cells"]) for s in res.skipped)  # header repeated per page is dropped
+
+
+def test_table_pdf_through_the_wizard(client):
+    card = new_account(client, "Liabilities › Credit cards", "Test card", kind="credit_card")
+    up = upload(client, table_card_pdf(TABLE_ROWS)).json()
+    assert up["detections"] == []
+    sug = client.get(f"/api/imports/{up['batch_id']}/suggest").json()
+    assert sug["header"] == ["Date", "Transaction Details", "Amount (Rs.)"]
+    t = client.post("/api/formats/test", json={"batch_id": up["batch_id"], "spec": TABLE_SPEC}).json()
+    assert t["ok"] and t["rows_found"] == 5
+    f = client.post("/api/formats", json={"name": "Test card PDF", "spec": TABLE_SPEC}).json()
+    p = preview(client, up, card, f["id"])
+    assert p["rows_new"] == 5 and sum(r["amount"] for r in p["rows"]) == sum(a for _, _, a in TABLE_ROWS)
+
+
+def test_lines_spec_is_validated(client):
+    bad = {"pdf": {"mode": "lines", "record": ["^(?P<description>.+)  (?P<amount>[\\d.]+$"]}}
+    r = client.post("/api/formats", json={"name": "Broken", "spec": bad})
+    assert r.status_code == 400 and "regex" in r.json()["detail"].lower()
+    no_date = {"pdf": {"mode": "lines", "record": ["^(?P<description>.+)  (?P<amount>[\\d.]+)$"]}}
+    r = client.post("/api/formats", json={"name": "No date", "spec": no_date})
+    assert r.status_code == 400 and "date" in r.json()["detail"]
+
+
+def test_yearless_dates_pick_the_nearest_year():
+    assert engine.dates_in("13 DEC - 12 JAN", date(2027, 1, 10)) == [date(2026, 12, 13), date(2027, 1, 12)]
+    assert engine.dates_in("Due on 28 Nov", date(2026, 11, 12)) == [date(2026, 11, 28)]
+    assert engine.dates_in("01/09/2026 To 30/09/2026") == [date(2026, 9, 1), date(2026, 9, 30)]
+
+
+SEP_OCT = [
+    (date(2026, 9, 19), "TEST MART", -31000),
+    (date(2026, 9, 26), "SOME PHARMACY", -98750),
+    (date(2026, 10, 1), "FUEL STATION", -120040),
+    (date(2026, 10, 3), "Fuel Cashback Rebates", 1200),
+    (date(2026, 10, 5), "MB/IB PAYMENT #TEST0000000001", 2500000),
+    (date(2026, 10, 9), "BIG SHOP", -1800000),
+    (date(2026, 10, 13), "Transaction conversion into EMI", 1800000),
+    (date(2026, 10, 13), "EMI Processing Fee, Ref# 00000001", -19900),
+    (date(2026, 10, 13), "GST", -3582),
+]
+AXIS_OPENING = 2500000
+
+
+def test_axis_card_pdf(client):
+    from .fakes import axis_card_pdf
+
+    card = new_account(client, "Liabilities › Credit cards", "Axis card", kind="credit_card")
+    data = axis_card_pdf(SEP_OCT, AXIS_OPENING)
+    assert upload(client, data).json()["code"] == "password_required"
+    up = upload(client, data, password="TEST1234", account_id=str(card), remember="true").json()
+    assert up["password_saved"] and up["detections"][0]["name"] == "Axis · Credit card (PDF)"
+    assert up["detections"][0]["score"] == 100
+
+    p = preview(client, up, card)
+    assert p["rows_found"] == len(SEP_OCT)
+    # newest-first file: oldest row first after reading; same-day rows keep their true (reversed) order
+    assert [(r["date"], r["amount"]) for r in p["rows"]][-3:] == [("2026-10-13", -3582), ("2026-10-13", -19900), ("2026-10-13", 1800000)]
+    assert sorted((r["date"], r["amount"]) for r in p["rows"]) == sorted((d.isoformat(), a) for d, _, a in SEP_OCT)
+    due = AXIS_OPENING - sum(a for _, _, a in SEP_OCT)
+    c = checks(p)
+    assert c["summary"]["status"] == "pass" and "matches the closing balance" in c["summary"]["detail"]
+    assert p["opening_balance"] == -AXIS_OPENING and p["closing_balance"] == -due
+    assert p["meta"]["due_date"] == "2026-11-09" and p["meta"]["account_last4"] == "4321"
+    assert p["summary"]["due"] == due
+    assert not any("SHOP" in str(s["cells"]) and "12000" in str(s["cells"]) for s in p["skipped"])  # loans table ignored
+    client.post(f"/api/imports/{up['batch_id']}/commit")
+
+    dash = client.get("/api/dashboard?month=2026-10").json()
+    row = next(a for a in dash["accounts"] if a["id"] == card)
+    assert row["balance"] == -due  # opening balance was taken from the statement
+    assert row["card"]["due"] == due and row["card"]["due_date"] == "2026-11-09"
+    assert any(h["title"] == "Axis card: balances agree" for h in dash["health"])
+
+    # next month: picked up with the saved password, continues from this one, and the date gap
+    # between the two statements (no period printed) is not reported as a missing statement
+    nov = [(date(2026, 10, 25), "MB/IB PAYMENT #TEST0000000002", due), (date(2026, 11, 2), "BAKERY", -50000)]
+    up2 = upload(client, axis_card_pdf(nov, due, month="Nov 2026", due_date="09 Dec '26"), account_id=str(card)).json()
+    assert up2["used_saved_password"]
+    p2 = preview(client, up2, card)
+    assert checks(p2)["continuity"]["status"] == "pass"
+    client.post(f"/api/imports/{up2['batch_id']}/commit")
+    health = client.get("/api/dashboard").json()["health"]
+    assert not any("missing" in h["title"] for h in health)

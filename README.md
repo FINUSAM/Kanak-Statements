@@ -1,6 +1,6 @@
 # Kanak
 
-Upload bank, card and wallet statements (CSV / XLS / XLSX). Kanak turns each one into a double-entry ledger in ₹. You sort the transactions into your own accounts and groups, and you track money with people. Plain rules only, no AI.
+Upload bank, card and wallet statements (CSV / XLS / XLSX / PDF). Kanak turns each one into a double-entry ledger in ₹. You sort the transactions into your own accounts and groups, and you track money with people. Plain rules only, no AI.
 
 ## Run it with Docker (easiest)
 
@@ -60,7 +60,7 @@ The tests build their own fake statements in `tests/fakes.py`. No real statement
 
 ## How importing works
 
-1. **Read.** The file type is detected from its contents: xlsx, xls, CSV/HTML, or a password-protected Office file.
+1. **Read.** The file type is detected from its contents: xlsx, xls, CSV/HTML, PDF, or a password-protected Office file or PDF. A PDF is read as lines of text with their positions. Scanned PDFs can't be read.
 2. **Detect.** Each saved *bank format* is scored against the file. A format finds its header row by the column names, so info rows above the header are skipped.
 3. **Map.** If no format fits, the wizard guesses the header row, columns, date format and amount style. You adjust them and see the parsed rows live, then save it as a new format.
 4. **Check.**
@@ -76,4 +76,16 @@ The tests build their own fake statements in `tests/fakes.py`. No real statement
    - Your manual choices are never overwritten.
 6. **Undo.** Any import can be undone in full.
 
-Built-in formats: SBI savings (e-mail XLSX statement) and slice savings (XLSX). To support a new bank, upload one of its statements and map it once.
+Built-in formats: SBI savings (e-mail XLSX statement), slice savings (XLSX), slice credit card (PDF) and Axis credit card (PDF). For card statements, the dashboard shows the amount due, the due date and how much has been paid since.
+
+## Adding a bank or card
+
+- **In the app:** upload a statement and map its columns once. This works for CSV, XLS, XLSX and table-style PDFs. See [docs/formats.md](docs/formats.md), which also covers phone-style PDFs and how to make a format built-in.
+- **With an AI agent:** point it at [docs/agents/import-formats.md](docs/agents/import-formats.md). Agents read [AGENTS.md](AGENTS.md) or [CLAUDE.md](CLAUDE.md) automatically.
+- **From the command line:** look inside a statement, or test a format on it, without uploading anything:
+
+  ```powershell
+  cd backend
+  .\.venv\Scripts\python -m kanak.lab dump "D:\path\statement.pdf" --text
+  .\.venv\Scripts\python -m kanak.lab try "D:\path\statement.pdf" my-format.json
+  ```

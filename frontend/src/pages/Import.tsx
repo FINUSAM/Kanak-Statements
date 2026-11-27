@@ -50,7 +50,7 @@ export default function ImportPage() {
 
   return (
     <>
-      <div className="head"><div><h1>Import statement</h1><p>CSV, XLS or XLSX · one account at a time · PDF support comes in phase 2</p></div>
+      <div className="head"><div><h1>Import statement</h1><p>CSV, XLS, XLSX or PDF · one account at a time</p></div>
         {step > 0 && !result && <div className="act"><button className="btn" onClick={restart}>Start over</button></div>}</div>
       <div className="steps">
         {STEPS.map((s, i) => <div key={s} className={`step${i === step ? " on" : ""}${i < step ? " done" : ""}`}><b>{i + 1}</b>{s}</div>)}
@@ -162,8 +162,8 @@ function UploadStep({ accounts, accountId, setAccountId, onUploaded }: {
       <div className={`drop${hover ? " hover" : ""}`} onClick={() => input.current?.click()}
         onDragOver={(e) => { e.preventDefault(); setHover(true); }} onDragLeave={() => setHover(false)}
         onDrop={(e) => { e.preventDefault(); setHover(false); const f = e.dataTransfer.files[0]; if (f) { setFile(f); setNeedPw(false); setError(null); } }}>
-        {file ? <><b>{file.name}</b> · {(file.size / 1024).toFixed(0)} KB · click to choose another</> : <>Drop a .csv, .xls or .xlsx file here, or <a>browse</a></>}
-        <input ref={input} type="file" accept=".csv,.xls,.xlsx,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) { setFile(f); setNeedPw(false); setError(null); } }} />
+        {file ? <><b>{file.name}</b> · {(file.size / 1024).toFixed(0)} KB · click to choose another</> : <>Drop a .csv, .xls, .xlsx or .pdf file here, or <a>browse</a></>}
+        <input ref={input} type="file" accept=".csv,.xls,.xlsx,.txt,.pdf" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) { setFile(f); setNeedPw(false); setError(null); } }} />
       </div>
       {needPw && (
         <div className="f" style={{ maxWidth: 320 }}><label>File password</label>
@@ -283,6 +283,14 @@ function Wizard({ upload, onBack, onSaved, busy }: { upload: Upload; onBack: () 
     <section className="card">
       <h2>Map columns</h2>
       <p className="small mut" style={{ marginTop: -6 }}>Click a row number to mark the <b>header row</b>. Pick what each column means. Everything above the header is ignored; rows without a valid date are skipped.</p>
+      {upload.file_kind === "pdf" && (
+        <div className="banner" style={{ marginBottom: 10 }}>
+          <div><b>PDF:</b> each line of the PDF is a row here and each separate piece of text is a cell, so cells may not line up yet.
+            Mark the table's header row and map its columns: when the file is read, every piece of text goes under the header it sits beneath,
+            wrapped descriptions are joined, and the header repeated on each page is ignored. Check the parsed rows below.
+            If the statement isn't a table (a phone-style list), it needs a line-based format: see <span className="mono">docs/formats.md</span>.</div>
+        </div>
+      )}
       {upload.grid.length > 1 && (
         <div className="f" style={{ maxWidth: 240 }}><label>Sheet</label>
           <select value={sheet} onChange={(e) => { setSheet(Number(e.target.value)); setHeaderRow(null); }}>{upload.grid.map((g, i) => <option key={i} value={i}>{g.name}</option>)}</select></div>
@@ -377,7 +385,11 @@ function PreviewStep({ p, busy, onBack, onCommit }: { p: any; busy: boolean; onB
         <div className="card tile"><div className="v pos">{p.rows_new}</div><div className="l">new, will be imported</div></div>
         <div className="card tile"><div className="v mut">{p.rows_duplicate}</div><div className="l">already imported · skipped</div></div>
         <div className="card tile"><div className="v">{p.auto_categorized}</div><div className="l">auto-categorized · {p.rows_new - p.auto_categorized} left for review</div></div>
-        <div className="card tile"><div className="v" style={{ fontSize: 16 }}>{fdate(p.period_from, true)} – {fdate(p.period_to, true)}</div><div className="l">statement period · header at row {p.header_row}</div></div>
+        <div className="card tile"><div className="v" style={{ fontSize: 16 }}>{fdate(p.period_from, true)} – {fdate(p.period_to, true)}</div><div className="l">statement period{p.header_row ? ` · header at row ${p.header_row}` : ""}</div></div>
+        {p.summary?.due != null && (
+          <div className="card tile"><div className="v neg" style={{ fontSize: 16 }}>{inr(p.summary.due)}</div>
+            <div className="l">total due{p.meta?.due_date ? ` by ${fdate(p.meta.due_date, true)}` : ""}{p.summary.min_due != null ? ` · min ${inr(p.summary.min_due)}` : ""}</div></div>
+        )}
       </div>
       <div className="card" style={{ marginBottom: 16 }}>
         <h2>Checks</h2>

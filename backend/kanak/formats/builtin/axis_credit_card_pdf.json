@@ -1,0 +1,33 @@
+{
+  "key": "axis_credit_card_pdf",
+  "version": 1,
+  "name": "Axis · Credit card (PDF)",
+  "bank": "Axis Bank",
+  "account_kind": "credit_card",
+  "notes": "Password-protected PDF. A payment summary on top (each value printed under its label), then a transaction table with a separate Debit/Credit column, newest first. An EMI conversion shows as a credit that cancels the purchase; the instalments come later as debits. An active-loans table follows the transactions and is ignored.",
+  "detect": {"text_any": ["Axis Bank"]},
+  "header": ["Date", "Transaction Details", "Amount (INR)", "Debit/Credit"],
+  "columns": {
+    "date": "Date",
+    "description": "Transaction Details",
+    "amount": "Amount (INR)",
+    "drcr": "Debit/Credit"
+  },
+  "amount_style": "amount_drcr_column",
+  "date_formats": ["%d %b '%y", "%d %b %Y"],
+  "stop_at": ["**End of Transaction Summary**"],
+  "description": {"join_lines": "space"},
+  "meta": {
+    "account_number": "Credit Card Number",
+    "due_date": {"below": "Payment Due Date"}
+  },
+  "summary": {
+    "style": "below",
+    "fields": {
+      "previous_due": "Opening Balance",
+      "due": "Total Payment Due",
+      "min_due": "Minimum Payment Due"
+    }
+  },
+  "dedupe": ["date", "amount", "description"]
+}
