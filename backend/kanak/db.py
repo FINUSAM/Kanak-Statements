@@ -23,6 +23,9 @@ ADDED_COLUMNS = [
     # aliases on payees linked to an account (people, defaults) were set up by the user
     ("payee_aliases", "manual", "BOOLEAN NOT NULL DEFAULT 0",
      "UPDATE payee_aliases SET manual = 1 WHERE payee_id IN (SELECT id FROM payees WHERE account_id IS NOT NULL)"),
+    # when a line was assigned; existing lines take their transaction's import/entry time
+    ("lines", "created_at", "DATETIME",
+     "UPDATE lines SET created_at = (SELECT created_at FROM transactions WHERE transactions.id = lines.transaction_id)"),
 ]
 
 

@@ -127,7 +127,7 @@ def test_split_with_people_and_rule_from_it(client):
     assert next(p for p in people if p["id"] == rahul)["balance"] == 35500  # Rahul owes 355
     # The split picker puts recently used people first
     flat = {a["id"]: a for a in client.get("/api/accounts/flat").json()}
-    assert flat[rahul]["last_used"] == grocer["date"]
+    assert flat[rahul]["last_used"]
     assert all(a["last_used"] is None for a in flat.values() if a["kind"] == "person" and a["id"] != rahul)
     # Lines that don't add up are refused
     bad = client.put(f"/api/transactions/{grocer['id']}/lines", json={"lines": [{"account_id": eat, "amount": 100}]})
@@ -421,3 +421,21 @@ def test_old_alias_table_is_backfilled(tmp_path):
         rows = {r[0]: (r[1], bool(r[2])) for r in c.execute(text("SELECT key, kind, manual FROM payee_aliases"))}
     assert rows == {"MUHAMMED": ("name", False), "MUHAMMEDFI": ("upi", False), "RAHUL K": ("name", True)}
     eng.dispose()
+
+
+def test_recent_people_follow_when_you_assigned_not_the_txn_date(client):
+    """Categorizing an old statement today makes those people the most recent."""
+    import time
+    sbi = new_account(client, "Assets › Bank accounts", "SBI")
+    run_import(client, sbi_like(AUG, OPENING), sbi)
+    newer = client.post("/api/people", json={"name": "Newer"}).json()["id"]
+    older = client.post("/api/people", json={"name": "Older"}).json()["id"]
+    rows = sorted(client.get("/api/transactions", params={"account_id": sbi}).json()["items"], key=lambda t: t["date"])
+    late, early = rows[-1], rows[0]
+    assert late["date"] > early["date"]
+    client.post("/api/transactions/categorize", json={"ids": [late["id"]], "account_id": newer})
+    time.sleep(0.01)
+    client.post("/api/transactions/categorize", json={"ids": [early["id"]], "account_id": older})
+    flat = {a["id"]: a for a in client.get("/api/accounts/flat").json()}
+    assert flat[older]["last_used"] > flat[newer]["last_used"]  # picked last, though its transaction is older
+

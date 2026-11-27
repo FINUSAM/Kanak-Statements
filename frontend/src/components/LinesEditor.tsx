@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { FlatAccount, post, put, Txn } from "../api";
+import { FlatAccount, invalidateAccounts, post, put, Txn } from "../api";
 import { inr, rupees, toPaise } from "../format";
 import { AccountSelect, ErrorBox, useAccounts } from "./common";
 
@@ -24,7 +24,8 @@ export function personLabel(a: FlatAccount): string {
 const RECENT = 8;
 
 /** People to split with: the ones you picked sit in their own row; below them a search box and the
- *  people you split with most recently, with everyone else behind "Show all". */
+ *  people you assigned something to most recently (when you did it, not the transaction's date),
+ *  with everyone else behind "Show all". */
 function PeoplePicker({ people, picked, setPicked, onApply }:
   { people: FlatAccount[]; picked: number[]; setPicked: (ids: number[]) => void; onApply: () => void }) {
   const [q, setQ] = useState("");
@@ -112,6 +113,7 @@ export function SplitEditor({ txn, onSaved }: { txn: Txn; onSaved: (t: Txn) => v
     setSaving(true);
     try {
       onSaved(await put<Txn>(`/transactions/${txn.id}/lines`, { lines, create_rule: rule }));
+      invalidateAccounts();  // so the people you just used show first under "Recent" next time
     } catch (e: any) {
       setError(e.message);
     } finally {

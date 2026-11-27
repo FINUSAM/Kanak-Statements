@@ -42,9 +42,9 @@ def tree(month: str | None = None, include_archived: bool = False, s: Session = 
 @router.get("/accounts/flat")
 def flat(s: Session = Depends(get_session)):
     paths = account_paths(s)
-    # Date of the latest entry in each account, so pickers can put recently used ones first
-    last_used = dict(s.execute(select(Line.account_id, func.max(Transaction.date))
-                               .join(Transaction, Line.transaction_id == Transaction.id).group_by(Line.account_id)).all())
+    # When something was last assigned to each account (not the transaction's date: categorizing an
+    # old statement today makes those accounts recent), so pickers can put recently used ones first
+    last_used = dict(s.execute(select(Line.account_id, func.max(Line.created_at)).group_by(Line.account_id)).all())
     out = []
     for a in s.scalars(select(Account).order_by(Account.root_type, Account.sort_order, Account.id)):
         used = last_used.get(a.id)

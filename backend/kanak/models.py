@@ -169,6 +169,9 @@ class Line(Base):
     amount: Mapped[int] = mapped_column(Integer)
     is_source: Mapped[bool] = mapped_column(Boolean, default=False)
     memo: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # When this line was set: lines are rewritten whenever you (or a rule) assign the transaction,
+    # so this is "when it was assigned here", not the transaction's own date
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, default=utcnow, nullable=True)
     txn: Mapped[Transaction] = relationship(back_populates="lines")
 
 
