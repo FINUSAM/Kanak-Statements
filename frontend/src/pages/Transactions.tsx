@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { del, get, notifyChanged, patch, post, Txn } from "../api";
-import { AccountSelect, Drawer, ErrorBox, StatusPill, useAsync } from "../components/common";
+import { AccountSelect, Drawer, ErrorBox, StatusPill, useAsync, useFitToWindow } from "../components/common";
 import { ManualEntry, SplitEditor } from "../components/LinesEditor";
 import { amountClass, fdate, inr, monthOptions } from "../format";
 
@@ -43,6 +43,12 @@ export default function Transactions() {
   }, [params, tick]);
 
   const refresh = () => { setTick((t) => t + 1); notifyChanged(); };
+  useEffect(() => {  // an undo changed the data: reload, and close a drawer that may be stale
+    const on = () => { setTick((t) => t + 1); setOpen(null); };
+    window.addEventListener("kanak:reload", on);
+    return () => window.removeEventListener("kanak:reload", on);
+  }, []);
+  const tableRef = useFitToWindow<HTMLDivElement>(status);
   const more = () => query(items.length).then((r) => setItems([...items, ...r.items]));
 
   async function quickSet(t: Txn, accountId: number | null) {
@@ -71,9 +77,9 @@ export default function Transactions() {
 
       <div className="grid" style={{ gridTemplateColumns: status === "review" ? "360px 1fr" : "1fr", alignItems: "start" }}>
         {status === "review" && <ReviewGroups onChange={refresh} tick={tick} />}
-        <div className="card scroll" style={{ padding: 6 }}>
+        <div className="card fit-scroll" style={{ padding: "0 6px 6px" }} ref={tableRef}>
           {items.length === 0 ? <div className="empty">Nothing here.</div> : (
-            <table>
+            <table className="sticky-head">
               <thead><tr><th>Date</th><th>Account</th><th>Payee</th><th>Category</th><th className="num">Amount</th></tr></thead>
               <tbody>
                 {items.map((t) => {
@@ -229,6 +235,7 @@ function ReviewGroups({ onChange, tick }: { onChange: () => void; tick: number }
   const [choice, setChoice] = useState<Record<string, number | null>>({});
   const [remember, setRemember] = useState<Record<string, boolean>>({});
   const [err, setErr] = useState<string | null>(null);
+  const ref = useFitToWindow<HTMLDivElement>(!!data);
   if (!data) return <div className="card">{error ?? "Loading…"}</div>;
   async function apply(g: any) {
     const key = String(g.payee_id ?? g.ids[0]);
@@ -237,7 +244,7 @@ function ReviewGroups({ onChange, tick }: { onChange: () => void; tick: number }
     try { await post("/transactions/categorize", { ids: g.ids, account_id: acc, remember: !!remember[key] }); onChange(); } catch (e: any) { setErr(e.message); }
   }
   return (
-    <div className="card">
+    <div className="card fit-scroll" ref={ref}>
       <h2>Uncategorized, grouped by payee</h2>
       <p className="small mut" style={{ marginTop: -6 }}>Categorize a whole group at once. Tick “always” to create a rule for future imports.</p>
       <ErrorBox error={err} />

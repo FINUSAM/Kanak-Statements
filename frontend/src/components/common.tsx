@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useRef, useState } from "react";
+import { ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FlatAccount, invalidateAccounts, loadAccounts, onAccountsChanged } from "../api";
 import { CreateAccountModal } from "./CreateAccount";
@@ -13,6 +13,34 @@ export function useAccounts(): FlatAccount[] {
     return () => { alive = false; off(); };
   }, []);
   return list;
+}
+
+/** Fit a card into the window below where it starts, so a long list scrolls inside the card
+ *  instead of the whole page scrolling. Re-fits when the window resizes or things above it
+ *  (banners, filters) change height. Not on narrow screens, where the page stacks. */
+export function useFitToWindow<T extends HTMLElement>(ready: unknown = true) {
+  const ref = useRef<T>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let frame = 0;
+    const fit = () => {
+      if (window.innerWidth <= 860) { el.style.maxHeight = ""; return; }
+      const top = el.getBoundingClientRect().top + window.scrollY;
+      const pad = parseFloat(getComputedStyle(el.closest("main") ?? document.body).paddingBottom) || 0;
+      const h = `${Math.max(240, Math.floor(window.innerHeight - top - pad))}px`;
+      if (el.style.maxHeight !== h) el.style.maxHeight = h;
+    };
+    const later = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit); };
+    fit();
+    window.addEventListener("resize", later);
+    // content above the card moves it down or up; watching <main> catches that
+    const ro = new ResizeObserver(later);
+    const main = el.closest("main");
+    if (main) ro.observe(main);
+    return () => { window.removeEventListener("resize", later); ro.disconnect(); cancelAnimationFrame(frame); };
+  }, [ready]);
+  return ref;
 }
 
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
@@ -195,5 +223,10 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): { data: T | 
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, tick]);
+  useEffect(() => {  // an undo elsewhere changed the data
+    const on = () => setTick((t) => t + 1);
+    window.addEventListener("kanak:reload", on);
+    return () => window.removeEventListener("kanak:reload", on);
+  }, []);
   return { data, error, loading, reload: () => setTick((t) => t + 1) };
 }

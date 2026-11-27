@@ -11,6 +11,8 @@ import Accounts from "./pages/Accounts";
 import People from "./pages/People";
 import Rules from "./pages/Rules";
 import Formats from "./pages/Formats";
+import ActivityPage from "./pages/Activity";
+import { Toasts } from "./components/Toasts";
 
 type Theme = "light" | "dark" | "auto";
 const THEMES: [Theme, string, string][] = [
@@ -55,6 +57,7 @@ function Nav() {
       <NavLink to="/people">People</NavLink>
       <NavLink to="/rules">Rules</NavLink>
       <NavLink to="/formats">Bank formats</NavLink>
+      <NavLink to="/activity">Activity</NavLink>
       <ThemeSwitch />
     </nav>
   );
@@ -74,9 +77,11 @@ function App() {
             <Route path="/people" element={<People />} />
             <Route path="/rules" element={<Rules />} />
             <Route path="/formats" element={<Formats />} />
+            <Route path="/activity" element={<ActivityPage />} />
           </Routes>
         </main>
       </div>
+      <Toasts />
     </BrowserRouter>
   );
 }

@@ -1,14 +1,14 @@
 import re
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import importer, vault
+from .. import activity, importer, vault
 from ..db import get_session
 from ..formats.engine import norm
-from ..models import Account, ImportBatch, StatementFormat
+from ..models import Account, Activity, ImportBatch, StatementFormat, utcnow
 from ..money import guess_date_format, parse_date
 from ..readers import ReadError, WrongPassword
 
@@ -112,13 +112,29 @@ def preview(bid: int, body: PreviewIn, s: Session = Depends(get_session)):
 
 
 @router.post("/imports/{bid}/commit")
-def commit(bid: int, s: Session = Depends(get_session)):
-    return importer.commit(s, _batch(s, bid))
+def commit(bid: int, response: Response, s: Session = Depends(get_session)):
+    batch = _batch(s, bid)
+    res = importer.commit(s, batch)
+    acc = s.get(Account, batch.account_id)
+    period = (f"{batch.period_from:%d %b %Y} – {batch.period_to:%d %b %Y}" if batch.period_from and batch.period_to else "")
+    act = activity.log_import(s, batch, f"Imported {res['imported']} rows into {acc.name if acc else 'an account'}",
+                              [d for d in (batch.filename, period, f"{res['duplicates_skipped']} already there, skipped"
+                                           if res.get("duplicates_skipped") else "") if d])
+    response.headers.update(activity.header(act))
+    return res
 
 
 @router.post("/imports/{bid}/undo")
 def undo(bid: int, s: Session = Depends(get_session)):
-    return importer.undo(s, _batch(s, bid))
+    batch = _batch(s, bid)
+    res = importer.undo(s, batch)
+    # the import's own history entry can't be undone any more; record the undo itself
+    for act in s.scalars(select(Activity).where(Activity.kind == "import", Activity.undone_at.is_(None))):
+        if (act.data or {}).get("batch_id") == batch.id:
+            act.undone_at = utcnow()
+    acc = s.get(Account, batch.account_id)
+    activity.log_import(s, batch, f"Import undone: {acc.name if acc else 'account'}", [batch.filename], undoable=False)
+    return res
 
 
 @router.delete("/imports/{bid}")

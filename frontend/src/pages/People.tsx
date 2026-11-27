@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { del, get, invalidateAccounts, notifyChanged, post } from "../api";
-import { Drawer, ErrorBox, Modal, useAccounts, useAsync } from "../components/common";
+import { Drawer, ErrorBox, Modal, useAccounts, useAsync, useFitToWindow } from "../components/common";
 import { ManualEntry, personLabel } from "../components/LinesEditor";
 import { fdate, inr } from "../format";
 
@@ -9,26 +9,6 @@ const color = (id: number) => COLORS[id % COLORS.length];
 
 function Status({ b }: { b: number }) {
   return b > 0 ? <span className="pos">owes you</span> : b < 0 ? <span className="neg">you owe</span> : <span className="mut">settled</span>;
-}
-
-/** Fit the people list into the window below where it starts, so a long list scrolls on its own
- *  instead of making the whole page scroll. Not on narrow screens, where the page stacks. */
-function useFitToWindow<T extends HTMLElement>(ready: boolean) {
-  const ref = useRef<T>(null);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const fit = () => {
-      if (window.innerWidth <= 860) { el.style.maxHeight = ""; return; }
-      const top = el.getBoundingClientRect().top + window.scrollY;
-      const pad = parseFloat(getComputedStyle(el.closest("main") ?? document.body).paddingBottom) || 0;
-      el.style.maxHeight = `${Math.max(240, Math.floor(window.innerHeight - top - pad))}px`;
-    };
-    fit();
-    window.addEventListener("resize", fit);
-    return () => window.removeEventListener("resize", fit);
-  }, [ready]);
-  return ref;
 }
 
 export default function People() {

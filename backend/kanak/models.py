@@ -178,3 +178,16 @@ class TransferRejection(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     a_id: Mapped[int] = mapped_column(ForeignKey("transactions.id", ondelete="CASCADE"))
     b_id: Mapped[int] = mapped_column(ForeignKey("transactions.id", ondelete="CASCADE"))
+
+
+class Activity(Base):
+    """One thing you did, with what it changed (see activity.py), so it can be shown and undone."""
+    __tablename__ = "activity"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, default=DEFAULT_USER, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    kind: Mapped[str] = mapped_column(String(20), default="edit")  # edit | import | import_undo
+    title: Mapped[str] = mapped_column(String(200))
+    details: Mapped[list] = mapped_column(JSON, default=list)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

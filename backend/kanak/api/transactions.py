@@ -1,12 +1,12 @@
 from collections import Counter
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from .. import ledger, transfers
+from .. import activity, ledger, transfers
 from .. import rules as rules_mod
 from ..db import get_session
 from ..models import Line, Payee, Rule, Transaction
@@ -99,14 +99,17 @@ class NoteIn(BaseModel):
 
 
 @router.patch("/transactions/{tid}")
-def set_note(tid: int, body: NoteIn, s: Session = Depends(get_session)):
+def set_note(tid: int, body: NoteIn, response: Response, s: Session = Depends(get_session)):
     """Your own note on any entry, e.g. why it went to this account. Blank removes it."""
-    t = s.get(Transaction, tid)
-    if not t:
-        raise HTTPException(404, "Transaction not found")
-    t.notes = (body.notes or "").strip() or None
-    s.commit()
-    return txn_out(t, account_paths(s), _rule_names(s))
+    with activity.tracked(s, response, "Note changed") as _t:
+        t = s.get(Transaction, tid)
+        if not t:
+            raise HTTPException(404, "Transaction not found")
+        had = t.notes
+        t.notes = (body.notes or "").strip() or None
+        _t.title = "Note removed" if not t.notes else "Note added" if not had else "Note changed"
+        s.commit()
+        return txn_out(t, account_paths(s), _rule_names(s))
 
 
 class LinesIn(BaseModel):
@@ -129,30 +132,33 @@ def _rule_from(s: Session, t: Transaction, counters: list[tuple[int, int]]) -> R
 
 
 @router.put("/transactions/{tid}/lines")
-def set_lines(tid: int, body: LinesIn, s: Session = Depends(get_session)):
-    t = s.get(Transaction, tid)
-    if not t:
-        raise HTTPException(404, "Transaction not found")
-    if t.status == "linked":
-        raise HTTPException(400, "This row is linked to a transfer; unlink it first")
-    counters = [(l.account_id, l.amount) for l in body.lines if l.amount != 0]
-    ledger.set_lines(s, t, counters, by="manual", memos=[l.memo for l in body.lines if l.amount != 0])
-    if body.create_rule:
-        _rule_from(s, t, counters)
-    s.commit()
-    return txn_out(t, account_paths(s), _rule_names(s))
+def set_lines(tid: int, body: LinesIn, response: Response, s: Session = Depends(get_session)):
+    with activity.tracked(s, response, "Categorized") as _t:
+        t = s.get(Transaction, tid)
+        if not t:
+            raise HTTPException(404, "Transaction not found")
+        if t.status == "linked":
+            raise HTTPException(400, "This row is linked to a transfer; unlink it first")
+        counters = [(l.account_id, l.amount) for l in body.lines if l.amount != 0]
+        ledger.set_lines(s, t, counters, by="manual", memos=[l.memo for l in body.lines if l.amount != 0])
+        if body.create_rule:
+            _rule_from(s, t, counters)
+        _t.title = ("Split" if len(counters) > 1 else "Categorized") + (" + rule added" if body.create_rule else "")
+        s.commit()
+        return txn_out(t, account_paths(s), _rule_names(s))
 
 
 @router.post("/transactions/{tid}/reset")
-def reset(tid: int, s: Session = Depends(get_session)):
+def reset(tid: int, response: Response, s: Session = Depends(get_session)):
     """Forget the manual category and let rules decide again."""
-    t = s.get(Transaction, tid)
-    if not t or not t.source_account_id:
-        raise HTTPException(404, "Statement transaction not found")
-    t.categorized_by = None
-    ledger.auto_categorize(s, t)
-    s.commit()
-    return txn_out(t, account_paths(s), _rule_names(s))
+    with activity.tracked(s, response, "Back to rules") as _t:
+        t = s.get(Transaction, tid)
+        if not t or not t.source_account_id:
+            raise HTTPException(404, "Statement transaction not found")
+        t.categorized_by = None
+        ledger.auto_categorize(s, t)
+        s.commit()
+        return txn_out(t, account_paths(s), _rule_names(s))
 
 
 class ManualIn(BaseModel):
@@ -163,43 +169,46 @@ class ManualIn(BaseModel):
 
 
 @router.post("/transactions")
-def create_manual(body: ManualIn, s: Session = Depends(get_session)):
-    if len(body.lines) < 2:
-        raise HTTPException(400, "A manual entry needs at least two lines (where it came from, and what it was for)")
-    t = Transaction(date=body.date, description=body.description.strip(), raw_description="manual entry",
-                    status="categorized", categorized_by="manual", notes=(body.notes or "").strip() or None)
-    s.add(t)
-    s.flush()
-    ledger.set_lines(s, t, [(l.account_id, l.amount) for l in body.lines], by="manual", status="categorized",
-                     memos=[l.memo for l in body.lines])
-    s.commit()
-    return txn_out(t, account_paths(s), _rule_names(s))
+def create_manual(body: ManualIn, response: Response, s: Session = Depends(get_session)):
+    with activity.tracked(s, response, "Manual entry added") as _t:
+        if len(body.lines) < 2:
+            raise HTTPException(400, "A manual entry needs at least two lines (where it came from, and what it was for)")
+        t = Transaction(date=body.date, description=body.description.strip(), raw_description="manual entry",
+                        status="categorized", categorized_by="manual", notes=(body.notes or "").strip() or None)
+        s.add(t)
+        s.flush()
+        ledger.set_lines(s, t, [(l.account_id, l.amount) for l in body.lines], by="manual", status="categorized",
+                         memos=[l.memo for l in body.lines])
+        s.commit()
+        return txn_out(t, account_paths(s), _rule_names(s))
 
 
 @router.put("/transactions/{tid}")
-def update_manual(tid: int, body: ManualIn, s: Session = Depends(get_session)):
-    t = s.get(Transaction, tid)
-    if not t or t.source_account_id:
-        raise HTTPException(400, "Only manual entries can be edited this way")
-    t.date, t.description = body.date, body.description.strip()
-    if "notes" in body.model_fields_set:  # editing the entry without a note keeps the one it has
-        t.notes = (body.notes or "").strip() or None
-    ledger.set_lines(s, t, [(l.account_id, l.amount) for l in body.lines], by="manual", status="categorized",
-                     memos=[l.memo for l in body.lines])
-    s.commit()
-    return txn_out(t, account_paths(s), _rule_names(s))
+def update_manual(tid: int, body: ManualIn, response: Response, s: Session = Depends(get_session)):
+    with activity.tracked(s, response, "Manual entry edited") as _t:
+        t = s.get(Transaction, tid)
+        if not t or t.source_account_id:
+            raise HTTPException(400, "Only manual entries can be edited this way")
+        t.date, t.description = body.date, body.description.strip()
+        if "notes" in body.model_fields_set:  # editing the entry without a note keeps the one it has
+            t.notes = (body.notes or "").strip() or None
+        ledger.set_lines(s, t, [(l.account_id, l.amount) for l in body.lines], by="manual", status="categorized",
+                         memos=[l.memo for l in body.lines])
+        s.commit()
+        return txn_out(t, account_paths(s), _rule_names(s))
 
 
 @router.delete("/transactions/{tid}")
-def delete_manual(tid: int, s: Session = Depends(get_session)):
-    t = s.get(Transaction, tid)
-    if not t:
-        raise HTTPException(404, "Transaction not found")
-    if t.source_account_id:
-        raise HTTPException(400, "Statement rows can't be deleted one by one; undo the import instead")
-    s.delete(t)
-    s.commit()
-    return {"ok": True}
+def delete_manual(tid: int, response: Response, s: Session = Depends(get_session)):
+    with activity.tracked(s, response, "Manual entry deleted") as _t:
+        t = s.get(Transaction, tid)
+        if not t:
+            raise HTTPException(404, "Transaction not found")
+        if t.source_account_id:
+            raise HTTPException(400, "Statement rows can't be deleted one by one; undo the import instead")
+        s.delete(t)
+        s.commit()
+        return {"ok": True}
 
 
 class BulkIn(BaseModel):
@@ -209,18 +218,21 @@ class BulkIn(BaseModel):
 
 
 @router.post("/transactions/categorize")
-def bulk_categorize(body: BulkIn, s: Session = Depends(get_session)):
-    done, payees_seen = 0, set()
-    for t in s.scalars(select(Transaction).where(Transaction.id.in_(body.ids))):
-        if t.status == "linked" or not t.source_account_id or t.source_account_id == body.account_id:
-            continue
-        ledger.set_lines(s, t, [(body.account_id, -t.source_amount)], by="manual")
-        done += 1
-        if body.remember and t.payee_id and t.payee_id not in payees_seen:
-            payees_seen.add(t.payee_id)
-            _rule_from(s, t, [(body.account_id, -t.source_amount)])
-    s.commit()
-    return {"updated": done, "rules_created": len(payees_seen)}
+def bulk_categorize(body: BulkIn, response: Response, s: Session = Depends(get_session)):
+    with activity.tracked(s, response, "Categorized") as _t:
+        done, payees_seen = 0, set()
+        for t in s.scalars(select(Transaction).where(Transaction.id.in_(body.ids))):
+            if t.status == "linked" or not t.source_account_id or t.source_account_id == body.account_id:
+                continue
+            ledger.set_lines(s, t, [(body.account_id, -t.source_amount)], by="manual")
+            done += 1
+            if body.remember and t.payee_id and t.payee_id not in payees_seen:
+                payees_seen.add(t.payee_id)
+                _rule_from(s, t, [(body.account_id, -t.source_amount)])
+        if body.remember:
+            _t.title = "Categorized + rule added"
+        s.commit()
+        return {"updated": done, "rules_created": len(payees_seen)}
 
 
 @router.get("/review/groups")
@@ -263,27 +275,29 @@ def review_groups(s: Session = Depends(get_session)):
 
 
 @router.post("/transactions/{tid}/unlink")
-def unlink(tid: int, s: Session = Depends(get_session)):
-    t = s.get(Transaction, tid)
-    if not t:
-        raise HTTPException(404, "Transaction not found")
-    transfers.unlink(s, t)
-    return {"ok": True}
+def unlink(tid: int, response: Response, s: Session = Depends(get_session)):
+    with activity.tracked(s, response, "Transfer unlinked") as _t:
+        t = s.get(Transaction, tid)
+        if not t:
+            raise HTTPException(404, "Transaction not found")
+        transfers.unlink(s, t)
+        return {"ok": True}
 
 
 @router.post("/rules/apply")
-def reapply_rules(s: Session = Depends(get_session)):
+def reapply_rules(response: Response, s: Session = Depends(get_session)):
     """Re-run rules over everything that wasn't categorized by hand."""
-    active = rules_mod.active_rules(s)
-    for r in active:
-        r.hit_count = 0
-    counts: Counter = Counter()
-    q = select(Transaction).where(Transaction.source_account_id.is_not(None), Transaction.status != "linked",
-                                  or_(Transaction.categorized_by.is_(None), Transaction.categorized_by != "manual"))
-    for t in s.scalars(q):
-        counts[ledger.auto_categorize(s, t, active)] += 1
-    s.commit()
-    return dict(counts)
+    with activity.tracked(s, response, "Rules re-applied") as _t:
+        active = rules_mod.active_rules(s)
+        for r in active:
+            r.hit_count = 0
+        counts: Counter = Counter()
+        q = select(Transaction).where(Transaction.source_account_id.is_not(None), Transaction.status != "linked",
+                                      or_(Transaction.categorized_by.is_(None), Transaction.categorized_by != "manual"))
+        for t in s.scalars(q):
+            counts[ledger.auto_categorize(s, t, active)] += 1
+        s.commit()
+        return dict(counts)
 
 
 # ----- transfers -----
@@ -299,13 +313,15 @@ def transfer_suggestions(s: Session = Depends(get_session)):
 
 
 @router.post("/transfers/confirm")
-def transfer_confirm(body: PairIn, s: Session = Depends(get_session)):
-    keep = transfers.confirm(s, body.a_id, body.b_id)
-    return {"kept_id": keep.id}
+def transfer_confirm(body: PairIn, response: Response, s: Session = Depends(get_session)):
+    with activity.tracked(s, response, "Transfer confirmed") as _t:
+        keep = transfers.confirm(s, body.a_id, body.b_id)
+        return {"kept_id": keep.id}
 
 
 @router.post("/transfers/reject")
-def transfer_reject(body: PairIn, s: Session = Depends(get_session)):
-    transfers.reject(s, body.a_id, body.b_id)
-    return {"ok": True}
+def transfer_reject(body: PairIn, response: Response, s: Session = Depends(get_session)):
+    with activity.tracked(s, response, "Not a transfer") as _t:
+        transfers.reject(s, body.a_id, body.b_id)
+        return {"ok": True}
 

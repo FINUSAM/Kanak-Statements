@@ -20,6 +20,10 @@ export async function api<T = any>(path: string, opts: Opts = {}): Promise<T> {
     init.headers = { "Content-Type": "application/json" };
   }
   const res = await fetch(`/api${path}`, init);
+  const note = res.ok ? res.headers.get("X-Activity") : null;
+  if (note) {
+    try { window.dispatchEvent(new CustomEvent("kanak:activity", { detail: JSON.parse(decodeURIComponent(note)) })); } catch { /* no pop-up */ }
+  }
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
   if (!res.ok) {
@@ -68,6 +72,15 @@ export const STATEMENT_KINDS = ["bank", "credit_card", "wallet", "loan", "cash"]
 /** Tell other parts of the UI (e.g. the review badge) that data changed. */
 export function notifyChanged() {
   window.dispatchEvent(new Event("kanak:changed"));
+}
+
+/** What the server says it just changed (from the X-Activity header); shown as a pop-up with Undo. */
+export type ActivityNote = { id: number; title: string; detail: string };
+
+/** After an undo: every page reloads what it shows. */
+export function reloadAll() {
+  window.dispatchEvent(new Event("kanak:reload"));
+  notifyChanged();
 }
 
 // Tiny shared cache for the account list used by every picker.

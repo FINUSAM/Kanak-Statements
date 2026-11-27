@@ -5,7 +5,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import payees as payees_mod
+from .. import activity, payees as payees_mod
 from .. import export, reports
 from ..db import get_session
 from ..models import Account, Payee
@@ -80,16 +80,17 @@ class PersonAlias(BaseModel):
 
 
 @router.post("/people/{acc_id}/aliases")
-def person_alias(acc_id: int, body: PersonAlias, s: Session = Depends(get_session)):
+def person_alias(acc_id: int, body: PersonAlias, response: Response, s: Session = Depends(get_session)):
     """Bank lines with this name or UPI ID will go to this person automatically."""
-    acc = s.get(Account, acc_id)
-    if not acc or acc.kind != "person":
-        raise HTTPException(404, "Person not found")
-    payee = s.scalars(select(Payee).where(Payee.account_id == acc.id)).first()
-    if payee is None:
-        payee = Payee(name=acc.name, account_id=acc.id)
-        s.add(payee)
-        s.flush()
-    payees_mod.add_alias(s, payee, body.text)
-    s.commit()
-    return {"ok": True}
+    with activity.tracked(s, response, "Name/UPI added") as _t:
+        acc = s.get(Account, acc_id)
+        if not acc or acc.kind != "person":
+            raise HTTPException(404, "Person not found")
+        payee = s.scalars(select(Payee).where(Payee.account_id == acc.id)).first()
+        if payee is None:
+            payee = Payee(name=acc.name, account_id=acc.id)
+            s.add(payee)
+            s.flush()
+        payees_mod.add_alias(s, payee, body.text)
+        s.commit()
+        return {"ok": True}
