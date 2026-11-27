@@ -83,7 +83,8 @@ export default function Transactions() {
                     <tr key={t.id} className="click" onClick={() => setOpen(t)}>
                       <td style={{ whiteSpace: "nowrap" }}>{fdate(t.date, true)}</td>
                       <td className="small">{t.account?.split(" › ").pop() ?? <span className="mut">manual</span>}</td>
-                      <td>{t.payee ?? t.description}<div className="rd" title={t.raw_description}>{t.type_code ? `${t.type_code} · ` : ""}{t.description}</div></td>
+                      <td>{t.payee ?? t.description}<div className="rd" title={t.raw_description}>{t.type_code ? `${t.type_code} · ` : ""}{t.description}</div>
+                        {t.notes && <div className="note" title={t.notes}>✎ {t.notes}</div>}</td>
                       <td onClick={(e) => open_ && e.stopPropagation()}>
                         {open_ ? (
                           <div className="row"><AccountSelect value={null} onChange={(id) => quickSet(t, id)} placeholder={t.status === "transfer_pending" ? "Transfer to which account?" : "Uncategorized"} style={{ maxWidth: 230 }} /></div>
@@ -104,7 +105,8 @@ export default function Transactions() {
         </div>
       </div>
 
-      {open && <TxnDrawer key={open.id} txn={open} onClose={() => setOpen(null)} onChanged={() => { setOpen(null); refresh(); }} />}
+      {open && <TxnDrawer key={open.id} txn={open} onClose={() => setOpen(null)} onChanged={() => { setOpen(null); refresh(); }}
+        onNote={(notes) => { setItems((xs) => xs.map((x) => (x.id === open.id ? { ...x, notes } : x))); }} />}
       {manual && (
         <Drawer onClose={() => setManual(false)}>
           <h3>Manual entry</h3>
@@ -154,7 +156,31 @@ function PayeeBox({ payeeId, upi, onChanged }: { payeeId: number; upi: string | 
   );
 }
 
-function TxnDrawer({ txn, onClose, onChanged }: { txn: Txn; onClose: () => void; onChanged: () => void }) {
+/** Your own words on an entry: why it went where it did. Saved when you click away. */
+function NoteBox({ txn, onNote }: { txn: Txn; onNote: (notes: string | null) => void }) {
+  const [text, setText] = useState(txn.notes ?? "");
+  const [saved, setSaved] = useState(txn.notes ?? "");
+  const [state, setState] = useState<"" | "saving" | "saved" | string>("");
+  async function save() {
+    if (text.trim() === saved.trim()) return;
+    setState("saving");
+    try {
+      const t = await patch<Txn>(`/transactions/${txn.id}`, { notes: text });
+      setSaved(t.notes ?? ""); setText(t.notes ?? ""); onNote(t.notes); setState("saved");
+    } catch (e: any) { setState(e.message); }
+  }
+  return (
+    <div className="f" style={{ marginBottom: 12 }}>
+      <label>Note <span className="mut">(optional, only for you)</span>
+        {state === "saving" && <span className="mut"> · saving…</span>}{state === "saved" && <span className="pos"> · saved ✓</span>}
+        {state && state !== "saving" && state !== "saved" && <span className="neg"> · {state}</span>}</label>
+      <textarea className="note-input" rows={2} value={text} onChange={(e) => { setText(e.target.value); setState(""); }} onBlur={save}
+        placeholder="Why it's here, e.g. Faaz's phone EMI, he pays me back monthly" />
+    </div>
+  );
+}
+
+function TxnDrawer({ txn, onClose, onChanged, onNote }: { txn: Txn; onClose: () => void; onChanged: () => void; onNote: (notes: string | null) => void }) {
   const [error, setError] = useState<string | null>(null);
   async function act(fn: () => Promise<unknown>) {
     try { await fn(); onChanged(); } catch (e: any) { setError(e.message); }
@@ -176,6 +202,7 @@ function TxnDrawer({ txn, onClose, onChanged }: { txn: Txn; onClose: () => void;
           {txn.categorized_by === "payee" && <div>Categorized from the payee's default account</div>}
         </div>
       )}
+      <NoteBox txn={txn} onNote={onNote} />
       <ErrorBox error={error} />
       {txn.status === "linked" ? (
         <div>

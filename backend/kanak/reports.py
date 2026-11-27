@@ -242,5 +242,5 @@ def person_history(s: Session, account_id: int) -> list[dict]:
         out.append({"transaction_id": t.id, "date": t.date.isoformat(),
                     "description": line.memo or (t.payee.name if t.payee else t.description) or t.description,
                     "detail": t.description, "via": via, "total": t.source_amount if t.source_account_id else None,
-                    "amount": line.amount, "balance": run})
+                    "note": t.notes, "amount": line.amount, "balance": run})
     return out

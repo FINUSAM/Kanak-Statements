@@ -12,6 +12,31 @@ import People from "./pages/People";
 import Rules from "./pages/Rules";
 import Formats from "./pages/Formats";
 
+type Theme = "light" | "dark" | "auto";
+const THEMES: [Theme, string, string][] = [
+  ["light", "☀ Light", "Always light"], ["dark", "☾ Dark", "Always dark"], ["auto", "Auto", "Follow the computer's setting"],
+];
+
+/** Light / Dark / Auto. The choice is kept in this browser; index.html applies it before the first paint. */
+function ThemeSwitch() {
+  const [theme, setTheme] = useState<Theme>(() => {
+    try { const t = localStorage.getItem("kanak-theme"); return t === "light" || t === "dark" ? t : "auto"; } catch { return "auto"; }
+  });
+  useEffect(() => {
+    const el = document.documentElement;
+    if (theme === "auto") delete el.dataset.theme;
+    else el.dataset.theme = theme;
+    try { if (theme === "auto") localStorage.removeItem("kanak-theme"); else localStorage.setItem("kanak-theme", theme); } catch { /* private window */ }
+  }, [theme]);
+  return (
+    <div className="theme" role="radiogroup" aria-label="Theme">
+      {THEMES.map(([k, label, title]) => (
+        <button key={k} role="radio" aria-checked={theme === k} className={theme === k ? "on" : ""} title={title} onClick={() => setTheme(k)}>{label}</button>
+      ))}
+    </div>
+  );
+}
+
 function Nav() {
   const [review, setReview] = useState<number | null>(null);
   useEffect(() => {
@@ -30,6 +55,7 @@ function Nav() {
       <NavLink to="/people">People</NavLink>
       <NavLink to="/rules">Rules</NavLink>
       <NavLink to="/formats">Bank formats</NavLink>
+      <ThemeSwitch />
     </nav>
   );
 }

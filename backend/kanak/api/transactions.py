@@ -71,7 +71,8 @@ def list_txns(account_id: int | None = None, month: str | None = None, status: s
     if q:
         like = f"%{q.strip()}%"
         payee_ids = select(Payee.id).where(Payee.name.ilike(like))
-        cond = [Transaction.description.ilike(like), Transaction.raw_description.ilike(like), Transaction.payee_id.in_(payee_ids)]
+        cond = [Transaction.description.ilike(like), Transaction.raw_description.ilike(like), Transaction.payee_id.in_(payee_ids),
+                Transaction.notes.ilike(like)]
         digits = q.replace(",", "").strip()
         try:
             cond.append(func.abs(Transaction.source_amount) == int(round(float(digits) * 100)))
@@ -90,6 +91,21 @@ def get_txn(tid: int, s: Session = Depends(get_session)):
     t = s.get(Transaction, tid)
     if not t:
         raise HTTPException(404, "Transaction not found")
+    return txn_out(t, account_paths(s), _rule_names(s))
+
+
+class NoteIn(BaseModel):
+    notes: str | None = None
+
+
+@router.patch("/transactions/{tid}")
+def set_note(tid: int, body: NoteIn, s: Session = Depends(get_session)):
+    """Your own note on any entry, e.g. why it went to this account. Blank removes it."""
+    t = s.get(Transaction, tid)
+    if not t:
+        raise HTTPException(404, "Transaction not found")
+    t.notes = (body.notes or "").strip() or None
+    s.commit()
     return txn_out(t, account_paths(s), _rule_names(s))
 
 
@@ -151,7 +167,7 @@ def create_manual(body: ManualIn, s: Session = Depends(get_session)):
     if len(body.lines) < 2:
         raise HTTPException(400, "A manual entry needs at least two lines (where it came from, and what it was for)")
     t = Transaction(date=body.date, description=body.description.strip(), raw_description="manual entry",
-                    status="categorized", categorized_by="manual", notes=body.notes)
+                    status="categorized", categorized_by="manual", notes=(body.notes or "").strip() or None)
     s.add(t)
     s.flush()
     ledger.set_lines(s, t, [(l.account_id, l.amount) for l in body.lines], by="manual", status="categorized",
@@ -165,7 +181,9 @@ def update_manual(tid: int, body: ManualIn, s: Session = Depends(get_session)):
     t = s.get(Transaction, tid)
     if not t or t.source_account_id:
         raise HTTPException(400, "Only manual entries can be edited this way")
-    t.date, t.description, t.notes = body.date, body.description.strip(), body.notes
+    t.date, t.description = body.date, body.description.strip()
+    if "notes" in body.model_fields_set:  # editing the entry without a note keeps the one it has
+        t.notes = (body.notes or "").strip() or None
     ledger.set_lines(s, t, [(l.account_id, l.amount) for l in body.lines], by="manual", status="categorized",
                      memos=[l.memo for l in body.lines])
     s.commit()

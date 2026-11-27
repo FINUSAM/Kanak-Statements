@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from . import reports
 from .models import Account
 
-HEADERS = ["Date", "Description", "Details", "Via", "Bank line total (₹)", "Change (₹)", "Balance (₹)"]
+HEADERS = ["Date", "Description", "Details", "Via", "Bank line total (₹)", "Change (₹)", "Balance (₹)", "Note"]
 MONEY = "#,##0.00;-#,##0.00;0.00"
 
 
@@ -47,7 +47,7 @@ def person_ledger(s: Session, acc: Account, fmt: str) -> tuple[bytes, str, str]:
     stem = re.sub(r"[^\w .-]+", "-", label.replace(" › ", " - ")).strip() or "person"
     stem = f"{stem} ledger {date.today().isoformat()}"
     body = [[r["date"], r["description"], r["detail"] if r["detail"] != r["description"] else "", r["via"],
-             _rupees(abs(r["total"])) if r["total"] is not None else None, _rupees(r["amount"]), _rupees(r["balance"])]
+             _rupees(abs(r["total"])) if r["total"] is not None else None, _rupees(r["amount"]), _rupees(r["balance"]), r["note"]]
             for r in rows]
 
     if fmt == "csv":
@@ -87,10 +87,10 @@ def person_ledger(s: Session, acc: Account, fmt: str) -> tuple[bytes, str, str]:
         if row[5].value is not None:
             row[5].font = Font(color="15803D" if row[5].value > 0 else "B91C1C")
         row[6].font = Font(bold=True)
-    for col, width in zip("ABCDEFG", (13, 34, 40, 16, 18, 14, 14)):
+    for col, width in zip("ABCDEFGH", (13, 34, 40, 16, 18, 14, 14, 40)):
         ws.column_dimensions[col].width = width
-    for row in ws.iter_rows(min_row=head + 1, min_col=2, max_col=3):
-        for c in row:
+    for row in ws.iter_rows(min_row=head + 1, min_col=2, max_col=8):
+        for c in (row[0], row[1], row[6]):
             c.alignment = Alignment(wrap_text=True, vertical="top")
     ws.freeze_panes = ws.cell(row=head + 1, column=1)
     out = io.BytesIO()

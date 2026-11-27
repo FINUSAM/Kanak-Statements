@@ -51,8 +51,8 @@ export default function Dashboard() {
         <div className="card">
           <h2>Cash flow · last 6 months</h2>
           <div className="legend">
-            <span><i style={{ background: "#3f9b62" }} />Money in</span><span><i style={{ background: "#d46a5a" }} />Money out</span>
-            <span><i style={{ background: "#c9ced8" }} />Not categorized yet</span><span>Transfers between your accounts are excluded</span>
+            <span><i style={{ background: "var(--in)" }} />Money in</span><span><i style={{ background: "var(--out)" }} />Money out</span>
+            <span><i style={{ background: "var(--uncat)" }} />Not categorized yet</span><span>Transfers between your accounts are excluded</span>
           </div>
           <div className="chart">
             {d.series.map((m: any) => (
@@ -131,7 +131,7 @@ function CardLine({ c }: { c: any }) {
 function Stack({ a, b, max, cls }: { a: number; b: number; max: number; cls: string }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", justifyContent: "flex-end", height: "100%", width: "40%", maxWidth: 26 }}>
-      {b > 0 && <div style={{ height: `${(100 * b) / max}%`, background: "#c9ced8", borderRadius: a ? "4px 4px 0 0" : "4px 4px 0 0" }} />}
+      {b > 0 && <div style={{ height: `${(100 * b) / max}%`, background: "var(--uncat)", borderRadius: a ? "4px 4px 0 0" : "4px 4px 0 0" }} />}
       <div className={`bar ${cls}`} style={{ height: `${(100 * a) / max}%`, width: "100%", maxWidth: "none", borderRadius: b > 0 ? 0 : undefined }} />
     </div>
   );

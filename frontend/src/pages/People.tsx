@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { del, get, invalidateAccounts, notifyChanged, post } from "../api";
-import { Drawer, ErrorBox, Modal, useAsync } from "../components/common";
-import { ManualEntry } from "../components/LinesEditor";
+import { Drawer, ErrorBox, Modal, useAccounts, useAsync } from "../components/common";
+import { ManualEntry, personLabel } from "../components/LinesEditor";
 import { fdate, inr } from "../format";
 
 const COLORS = ["#2563eb", "#db2777", "#059669", "#8b5cf6", "#d97706", "#0891b2", "#dc2626", "#4f46e5"];
@@ -41,6 +41,14 @@ export default function People() {
   const active = (people ?? []).filter((p: any) => !p.archived);
   const owed = active.filter((p: any) => p.balance > 0).reduce((s: number, p: any) => s + p.balance, 0);
   const owe = -active.filter((p: any) => p.balance < 0).reduce((s: number, p: any) => s + p.balance, 0);
+  const accounts = useAccounts();
+  const [q, setQ] = useState("");
+  // "Uppa › General" for people inside a group, so two "General"s can be told apart
+  const labels = new Map(accounts.map((a) => [a.id, personLabel(a)]));
+  const label = (p: any): string => labels.get(p.id) ?? p.name;
+  const sorted = [...active].sort((a: any, b: any) => label(a).localeCompare(label(b), undefined, { sensitivity: "base" }));
+  const needle = q.trim().toLowerCase();
+  const shown = needle ? sorted.filter((p: any) => label(p).toLowerCase().includes(needle)) : sorted;
   const person = active.find((p: any) => p.id === sel);
   const listRef = useFitToWindow<HTMLDivElement>(active.length > 0);
 
@@ -61,16 +69,21 @@ export default function People() {
       ) : (
         <div className="grid" style={{ gridTemplateColumns: "300px 1fr", alignItems: "start" }}>
           <div className="card people-list" ref={listRef}>
-            {active.map((p: any) => (
+            <input className="people-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Search ${active.length} people…`}
+              onKeyDown={(e) => { if (e.key === "Escape") setQ(""); if (e.key === "Enter" && shown.length) setSel(shown[0].id); }} />
+            <div className="people-scroll">
+            {shown.map((p: any) => (
               <div key={p.id} className={`person${p.id === sel ? " on" : ""}`} onClick={() => setSel(p.id)}>
-                <div className="av" style={{ background: color(p.id) }}>{p.name[0]}</div>
-                <div style={{ flex: 1 }}>{p.name}<div className="small mut">{p.entries} entries</div></div>
+                <div className="av" style={{ background: color(p.id) }}>{label(p)[0]}</div>
+                <div style={{ flex: 1, minWidth: 0 }}>{label(p)}<div className="small mut">{p.entries} {p.entries === 1 ? "entry" : "entries"}</div></div>
                 <div style={{ textAlign: "right", fontWeight: 600 }} className={p.balance > 0 ? "pos" : p.balance < 0 ? "neg" : ""}>
                   {inr(Math.abs(p.balance))}<div className="small" style={{ fontWeight: 400 }}><Status b={p.balance} /></div></div>
               </div>
             ))}
+            {needle && !shown.length && <div className="empty small">No one matches “{q.trim()}”</div>}
+            </div>
           </div>
-          {person && <PersonDetail person={person} onChange={() => { reload(); notifyChanged(); }} />}
+          {person && <PersonDetail person={person} path={accounts.find((a) => a.id === person.id)?.path} onChange={() => { reload(); notifyChanged(); }} />}
         </div>
       )}
       {adding && <AddPerson onClose={() => setAdding(false)} onDone={(id) => { setAdding(false); invalidateAccounts(); reload(); setSel(id); }} />}
@@ -86,7 +99,7 @@ export default function People() {
   );
 }
 
-function PersonDetail({ person, onChange }: { person: any; onChange: () => void }) {
+function PersonDetail({ person, path, onChange }: { person: any; path?: string; onChange: () => void }) {
   const { data: hist } = useAsync(() => get(`/people/${person.id}/history`), [person.id, person.balance, person.entries]);
   const [alias, setAlias] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -98,7 +111,7 @@ function PersonDetail({ person, onChange }: { person: any; onChange: () => void 
     <div className="card">
       <div className="row">
         <div className="av" style={{ background: color(person.id), width: 48, height: 48, fontSize: 20 }}>{person.name[0]}</div>
-        <div><h2 style={{ margin: 0 }}>{person.name}</h2><div className="small mut">Assets › People</div></div>
+        <div><h2 style={{ margin: 0 }}>{person.name}</h2><div className="small mut">{path ? path.split(" › ").slice(0, -1).join(" › ") : "Assets › People"}</div></div>
         <span className="spacer" />
         <div style={{ textAlign: "right" }}><div style={{ fontSize: 28, fontWeight: 700 }} className={person.balance > 0 ? "pos" : person.balance < 0 ? "neg" : ""}>{inr(Math.abs(person.balance))}</div><Status b={person.balance} /></div>
       </div>
@@ -112,7 +125,7 @@ function PersonDetail({ person, onChange }: { person: any; onChange: () => void 
           <thead><tr><th>Date</th><th>What</th><th>Via</th><th className="num">Change</th><th className="num">Balance</th></tr></thead>
           <tbody>
             {(hist ?? []).map((h: any, i: number) => (
-              <tr key={i}><td style={{ whiteSpace: "nowrap" }}>{fdate(h.date, true)}</td><td>{h.description}{h.total !== null && <div className="small mut">total {inr(Math.abs(h.total))}</div>}</td>
+              <tr key={i}><td style={{ whiteSpace: "nowrap" }}>{fdate(h.date, true)}</td><td>{h.description}{h.total !== null && <div className="small mut">total {inr(Math.abs(h.total))}</div>}{h.note && <div className="note">✎ {h.note}</div>}</td>
                 <td className="small mut">{h.via}</td><td className={`num ${h.amount > 0 ? "pos" : "neg"}`}>{inr(h.amount, { sign: true })}</td><td className="num"><b>{inr(h.balance)}</b></td></tr>
             ))}
             {hist && hist.length === 0 && <tr><td colSpan={5} className="mut">No entries yet.</td></tr>}

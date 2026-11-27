@@ -139,6 +139,18 @@ def test_split_with_people_and_rule_from_it(client):
     assert m.status_code == 200, m.text
     hist = client.get(f"/api/people/{rahul}/history").json()
     assert [h["balance"] for h in hist] == [35500, 5500]
+    # A note on any entry: shown in history, found by search, kept when the manual entry is edited
+    r = client.patch(f"/api/transactions/{grocer['id']}", json={"notes": "  Rahul's half of the party snacks "})
+    assert r.status_code == 200 and r.json()["notes"] == "Rahul's half of the party snacks"
+    assert [t["id"] for t in client.get("/api/transactions", params={"q": "party snacks"}).json()["items"]] == [grocer["id"]]
+    client.patch(f"/api/transactions/{m.json()['id']}", json={"notes": "He paid at the counter"})
+    hist = client.get(f"/api/people/{rahul}/history").json()
+    assert [h["note"] for h in hist] == ["Rahul's half of the party snacks", "He paid at the counter"]
+    edited = client.put(f"/api/transactions/{m.json()['id']}", json={"date": "2026-08-10", "description": "Movie night",
+                        "lines": [{"account_id": rahul, "amount": -30000}, {"account_id": ent, "amount": 30000}]})
+    assert edited.json()["notes"] == "He paid at the counter"
+    assert client.patch(f"/api/transactions/{m.json()['id']}", json={"notes": "  "}).json()["notes"] is None
+    client.patch(f"/api/transactions/{m.json()['id']}", json={"notes": "He paid at the counter"})
     # Export the ledger as Excel and CSV
     r = client.get(f"/api/people/{rahul}/export")
     assert r.status_code == 200 and "Rahul ledger" in r.headers["content-disposition"]
@@ -146,9 +158,10 @@ def test_split_with_people_and_rule_from_it(client):
     assert ws["A1"].value == "Rahul · ledger" and ws["A2"].value == "Rahul owes you ₹55.00"
     table = [row for row in ws.iter_rows(min_row=6, values_only=True)]
     assert [row[5] for row in table] == [355.0, -300.0] and [row[6] for row in table] == [355.0, 55.0]
+    assert [row[7] for row in table] == ["Rahul's half of the party snacks", "He paid at the counter"]
     r = client.get(f"/api/people/{rahul}/export", params={"format": "csv"})
     lines = r.content.decode("utf-8-sig").splitlines()
-    assert lines[0].startswith("Date,Description") and lines[-1].endswith(",-300.00,55.00")
+    assert lines[0].startswith("Date,Description") and lines[-1].endswith(",-300.00,55.00,He paid at the counter")
     assert client.get(f"/api/people/{eat}/export").status_code == 404
     # The rule created from the split exists
     rules = client.get("/api/rules").json()
