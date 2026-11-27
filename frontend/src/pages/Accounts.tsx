@@ -1,13 +1,8 @@
 import { useState } from "react";
-import { AccountNode, del, get, invalidateAccounts, patch, post } from "../api";
-import { AccountSelect, ErrorBox, Modal, useAccounts, useAsync } from "../components/common";
+import { AccountNode, del, get, invalidateAccounts, patch } from "../api";
+import { AccountSelect, ErrorBox, Modal, useAsync } from "../components/common";
+import { CreateAccountModal } from "../components/CreateAccount";
 import { inr, KIND_LABEL, monthOptions, rupees, toPaise } from "../format";
-
-const ROOT_KINDS: Record<string, string[]> = {
-  asset: ["bank", "cash", "wallet", "person", "category"],
-  liability: ["credit_card", "loan", "category"],
-  income: ["category"], expense: ["category"], equity: ["category"],
-};
 
 export default function Accounts() {
   const months = monthOptions();
@@ -82,7 +77,7 @@ export default function Accounts() {
           </ul>
         </div>
       </div>
-      {creating && <CreateModal parentId={creating.parent} onClose={() => setCreating(null)} onDone={() => { setCreating(null); refresh(); }} />}
+      {creating && <CreateAccountModal parentId={creating.parent} onClose={() => setCreating(null)} onDone={() => { setCreating(null); refresh(); }} />}
       {editing && <EditModal node={editing} onClose={() => setEditing(null)} onDone={() => { setEditing(null); refresh(); }} />}
     </>
   );
@@ -98,63 +93,6 @@ function Balance({ n }: { n: AccountNode }) {
     if (n.balance < 0) return <><span className="neg">{inr(n.balance)}</span> <span className="pill r">you owe</span></>;
   }
   return n.balance ? <span className={n.balance < 0 ? "neg" : ""}>{inr(n.balance)}</span> : <span className="mut">—</span>;
-}
-
-function CreateModal({ parentId, onClose, onDone }: { parentId: number; onClose: () => void; onDone: () => void }) {
-  const accounts = useAccounts();
-  const [isGroup, setIsGroup] = useState(false);
-  const [name, setName] = useState("");
-  const [parent, setParent] = useState<number | null>(parentId || null);
-  const [kind, setKind] = useState("");
-  const [last4, setLast4] = useState("");
-  const [opening, setOpening] = useState("");
-  const [openingDate, setOpeningDate] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const parentAcc = accounts.find((a) => a.id === parent);
-  const kinds = parentAcc ? ROOT_KINDS[parentAcc.root_type] : ["category"];
-  const defaultKind = parentAcc?.path.includes("People") ? "person" : parentAcc?.path.includes("Bank") ? "bank"
-    : parentAcc?.path.includes("Credit cards") ? "credit_card" : kinds[0];
-  const k = kind || defaultKind;
-
-  async function save() {
-    setError(null);
-    try {
-      await post("/accounts", {
-        name, parent_id: parent, is_group: isGroup, kind: isGroup ? null : k, last4: last4 || null,
-        opening_balance: toPaise(opening) ?? 0, opening_date: openingDate || null,
-      });
-      onDone();
-    } catch (e: any) { setError(e.message); }
-  }
-
-  return (
-    <Modal title="New group or account" onClose={onClose}>
-      <div className="f"><label>What are you creating?</label>
-        <div className="tabs"><button className={!isGroup ? "on" : ""} onClick={() => setIsGroup(false)}>Account</button><button className={isGroup ? "on" : ""} onClick={() => setIsGroup(true)}>Group</button></div>
-      </div>
-      <div className="f"><label>Name</label><input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. SBI Savings, Swiggy Instamart, Rahul" /></div>
-      <div className="f"><label>Inside group</label>
-        <AccountSelect value={parent} onChange={setParent} filter={(a) => a.is_group && !a.archived} placeholder="Choose a group…" accounts={accounts} />
-      </div>
-      {!isGroup && (
-        <>
-          <div className="f"><label>Kind</label>
-            <select value={k} onChange={(e) => setKind(e.target.value)}>{kinds.map((x) => <option key={x} value={x}>{KIND_LABEL[x]}</option>)}</select>
-          </div>
-          {["bank", "credit_card", "wallet", "loan"].includes(k) && (
-            <div className="row">
-              <div className="f" style={{ flex: 1 }}><label>Last 4 digits</label><input value={last4} onChange={(e) => setLast4(e.target.value.replace(/\D/g, "").slice(-4))} placeholder="4821" /></div>
-              <div className="f" style={{ flex: 1 }}><label>Opening balance ₹ (optional)</label><input value={opening} onChange={(e) => setOpening(e.target.value)} placeholder="Set from first import" /></div>
-              <div className="f" style={{ flex: 1 }}><label>As of</label><input type="date" value={openingDate} onChange={(e) => setOpeningDate(e.target.value)} /></div>
-            </div>
-          )}
-          {["bank", "credit_card", "wallet", "loan"].includes(k) && <p className="small mut">Leave the opening balance empty: the first import sets it from the statement.</p>}
-        </>
-      )}
-      <ErrorBox error={error} />
-      <div className="foot"><button className="btn" onClick={onClose}>Cancel</button><button className="btn pri" disabled={!name.trim() || !parent} onClick={save}>Create</button></div>
-    </Modal>
-  );
 }
 
 function EditModal({ node, onClose, onDone }: { node: AccountNode; onClose: () => void; onDone: () => void }) {

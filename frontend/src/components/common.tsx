@@ -1,5 +1,7 @@
 import { ReactNode, useEffect, useRef, useState } from "react";
-import { FlatAccount, loadAccounts, onAccountsChanged } from "../api";
+import { createPortal } from "react-dom";
+import { FlatAccount, invalidateAccounts, loadAccounts, onAccountsChanged } from "../api";
+import { CreateAccountModal } from "./CreateAccount";
 
 export function useAccounts(): FlatAccount[] {
   const [list, setList] = useState<FlatAccount[]>([]);
@@ -7,13 +9,18 @@ export function useAccounts(): FlatAccount[] {
     let alive = true;
     const load = (force = false) => loadAccounts(force).then((a) => alive && setList(a));
     load();
-    const off = onAccountsChanged(() => load(true));
+    const off = onAccountsChanged(() => load()); // the cache was just cleared, so all pickers share one fetch
     return () => { alive = false; off(); };
   }, []);
   return list;
 }
 
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && onClose(); // a picker may have used this Esc
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [onClose]);
   return (
     <div className="modal" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={`box${wide ? " wide" : ""}`}>
@@ -26,7 +33,8 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
 
 export function Drawer({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   useEffect(() => {
-    const h = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && onClose(); // a picker may have used this Esc
+    // Esc closes the drawer unless a picker used it or a dialog is open on top
+    const h = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && !document.querySelector(".modal") && onClose();
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
@@ -45,10 +53,14 @@ export function ErrorBox({ error }: { error: string | null }) {
 type Filter = (a: FlatAccount) => boolean;
 export const pickable: Filter = (a) => !a.is_group && !a.archived;
 
-/** Searchable account picker: type any part of the path ("ajr", "food eat"), arrows + Enter to pick. */
-export function AccountSelect({ value, onChange, filter = pickable, placeholder = "Choose account…", accounts, style, className }: {
+const CREATE = "create" as const;
+type Option = FlatAccount | null | typeof CREATE;
+
+/** Searchable account picker: type any part of the path ("ajr", "food eat"), arrows + Enter to pick.
+ *  The last option opens the "New group or account" dialog; a new account that fits the picker is selected. */
+export function AccountSelect({ value, onChange, filter = pickable, placeholder = "Choose account…", accounts, style, className, allowCreate = true }: {
   value: number | null | undefined; onChange: (id: number | null) => void; filter?: Filter; placeholder?: string;
-  accounts?: FlatAccount[]; style?: React.CSSProperties; className?: string;
+  accounts?: FlatAccount[]; style?: React.CSSProperties; className?: string; allowCreate?: boolean;
 }) {
   const all = useAccounts();
   const list = (accounts ?? all).filter(filter);
@@ -56,6 +68,7 @@ export function AccountSelect({ value, onChange, filter = pickable, placeholder 
   const selected = list.find((a) => a.id === value) ?? null;
 
   const [open, setOpen] = useState(false);
+  const [creating, setCreating] = useState<string | null>(null); // name to prefill
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [pos, setPos] = useState<{ left: number; width: number; top?: number; bottom?: number; maxHeight: number } | null>(null);
@@ -64,8 +77,8 @@ export function AccountSelect({ value, onChange, filter = pickable, placeholder 
 
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const matches = list.filter((a) => { const p = a.path.toLowerCase(); return words.every((w) => p.includes(w)); });
-  // first option (index 0) clears the choice; only offered when not searching
-  const options: (FlatAccount | null)[] = words.length ? matches : [null, ...matches];
+  // first option clears the choice (only when not searching); last one creates a new account
+  const options: Option[] = [...(words.length ? [] : [null]), ...matches, ...(allowCreate ? [CREATE] : [])];
 
   const place = () => {
     const r = inputRef.current?.getBoundingClientRect();
@@ -79,14 +92,23 @@ export function AccountSelect({ value, onChange, filter = pickable, placeholder 
   function show() {
     if (open) return;
     setQuery("");
-    setActive(Math.max(0, options.findIndex((o) => o?.id === value)));
+    setActive(Math.max(0, options.findIndex((o) => o !== CREATE && o?.id === value)));
     place();
     setOpen(true);
   }
-  function pick(a: FlatAccount | null) {
+  function pick(a: Option) {
     setOpen(false);
     setQuery("");
-    onChange(a ? a.id : null);
+    if (a === CREATE) {
+      inputRef.current?.blur();
+      setCreating(query.trim());
+    } else onChange(a ? a.id : null);
+  }
+  async function created(id: number) {
+    setCreating(null);
+    invalidateAccounts();
+    const fresh = (await loadAccounts()).find((a) => a.id === id);
+    if (fresh && filter(fresh)) onChange(id); // e.g. a new group can't be picked as a category
   }
   useEffect(() => {
     if (!open) return;
@@ -121,8 +143,15 @@ export function AccountSelect({ value, onChange, filter = pickable, placeholder 
       {open && pos && (
         <div ref={listRef} className="acs-list" style={{ position: "fixed", left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxHeight }}
           onMouseDown={(e) => e.preventDefault()}>
-          {options.length === 0 && <div className="acs-empty">No account matches “{query}”</div>}
+          {words.length > 0 && matches.length === 0 && <div className="acs-empty">No account matches “{query}”</div>}
           {options.map((a, i) => {
+            if (a === CREATE) {
+              return (
+                <div key="create" className={`acs-opt acs-create${i === active ? " on" : ""}`} onMouseEnter={() => setActive(i)} onClick={() => pick(a)}>
+                  {query.trim() ? <>+ Create “{query.trim()}”…</> : "+ New group or account…"}
+                </div>
+              );
+            }
             const root = a ? a.path.split(" › ")[0] : "";
             const head = a && root !== lastRoot ? <div className="acs-root">{root}</div> : null;
             if (a) lastRoot = root;
@@ -135,6 +164,10 @@ export function AccountSelect({ value, onChange, filter = pickable, placeholder 
             );
           })}
         </div>
+      )}
+      {creating !== null && createPortal(
+        <CreateAccountModal initialName={creating} parentId={selected?.parent_id} onClose={() => setCreating(null)} onDone={created} />,
+        document.body,
       )}
     </span>
   );
