@@ -4,7 +4,7 @@ from datetime import date
 from kanak.formats import engine
 from kanak.readers import PasswordRequired, WrongPassword, read_file
 
-from .conftest import new_account
+from .conftest import acct_id, new_account
 from .fakes import sbi_like, slice_card_pdf, table_card_pdf
 
 OCT_NOV = [
@@ -101,6 +101,44 @@ def test_card_payment_pairs_and_next_statement_continues(client):
     sugg = client.get("/api/transfers/suggestions").json()
     pair = next(x for x in sugg if {x["a"]["account_id"], x["b"]["account_id"]} == {card, sbi})
     assert any("full amount due" in r for r in pair["reasons"])
+
+
+def test_card_payment_with_reward_links_to_the_repayment_row(client):
+    """A bank payment split as card + reward (part of the bill paid with points) still matches the
+    repayment line on the next card statement, and confirming keeps the split."""
+    card = new_account(client, "Liabilities › Credit cards", "slice card", kind="credit_card")
+    sbi = new_account(client, "Assets › Bank accounts", "SBI Savings")
+    rewards = acct_id(client, "Income › Cashback & rewards")
+    up = upload(client, slice_card_pdf(OCT_NOV)).json()
+    preview(client, up, card)
+    client.post(f"/api/imports/{up['batch_id']}/commit")
+
+    reward = 200
+    bank = sbi_like([(date(2026, 11, 20), " WDL TFR   UPI/DR/700000000001/CRED/UTIB/cred@pay/Paym   0000000000001 AT 00001 SAMPLE",
+                      -(SPENT - reward))], 1_000_000, period=("01-11-2026", "30-11-2026"))
+    b = client.post("/api/imports", files={"file": ("Email_Statement.xlsx", bank, "application/octet-stream")}).json()
+    preview(client, b, sbi)
+    client.post(f"/api/imports/{b['batch_id']}/commit")
+    pay = next(t for t in client.get("/api/transactions", params={"account_id": sbi}).json()["items"])
+    r = client.put(f"/api/transactions/{pay['id']}/lines", json={"lines": [
+        {"account_id": card, "amount": SPENT}, {"account_id": rewards, "amount": -reward}]})
+    assert r.status_code == 200, r.text
+
+    nxt = slice_card_pdf([(date(2026, 12, 2), "Bakery", 25000)], credits=[(date(2026, 11, 21), "Repayment", SPENT)],
+                         period="13 NOV - 12 DEC", due_on="28 Dec")
+    up2 = upload(client, nxt).json()
+    preview(client, up2, card)
+    client.post(f"/api/imports/{up2['batch_id']}/commit")
+
+    sugg = client.get("/api/transfers/suggestions").json()
+    s = next(x for x in sugg if x["kind"] == "already_recorded")
+    assert s["a"]["id"] == pay["id"] and s["b"]["amount"] == SPENT
+    assert client.post("/api/transfers/confirm", json={"a_id": s["a"]["id"], "b_id": s["b"]["id"]}).status_code == 200
+
+    kept = client.get(f"/api/transactions/{pay['id']}").json()
+    assert sorted(l["amount"] for l in kept["lines"] if not l["is_source"]) == [-reward, SPENT]  # split kept
+    bal = {a["id"]: a["balance"] for a in client.get("/api/dashboard?month=2026-12").json()["accounts"]}
+    assert bal[card] == -25000  # the repayment is counted once
 
 
 def test_missing_card_statement_breaks_continuity(client):

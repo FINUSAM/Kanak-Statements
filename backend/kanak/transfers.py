@@ -89,13 +89,14 @@ def suggestions(s: Session) -> list[dict]:
         out.append({"kind": "pair", "score": min(score, 100), "reasons": reasons,
                     "a": _summ(a, labels), "b": _summ(b, labels)})
 
-    # B) an open row whose other side was already recorded from the other statement
+    # B) an open row whose other side was already recorded from the other statement. That side may be a
+    # plain transfer or a split (e.g. a card payment where part of the bill was paid with a CRED reward).
     for b in open_txns:
         if b.id in used:
             continue
         q = (select(Transaction).join(Line, Line.transaction_id == Transaction.id)
              .where(Line.account_id == b.source_account_id, Line.is_source.is_(False), Line.amount == b.source_amount,
-                    Transaction.status == "transfer", Transaction.id != b.id))
+                    Transaction.status.not_in(OPEN + ("linked",)), Transaction.id != b.id))
         for a in s.scalars(q):
             if abs((a.date - b.date).days) > WINDOW_DAYS or (a.id, b.id) in rejected:
                 continue
@@ -125,7 +126,8 @@ def confirm(s: Session, a_id: int, b_id: int) -> Transaction:
         ledger.set_lines(s, keep, [(drop.source_account_id, -keep.source_amount)], by="manual", status="transfer")
     else:
         keep, drop = a, b
-        keep.status = "transfer"
+        if keep.status in OPEN:  # a split stays a split
+            keep.status = "transfer"
     drop.lines.clear()
     drop.status, drop.linked_to_id, drop.categorized_by, drop.rule_id = "linked", keep.id, "manual", None
     s.commit()
