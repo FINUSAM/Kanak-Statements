@@ -63,6 +63,8 @@ export interface Txn {
   amount: number; is_manual: boolean; statement_balance: number | null; status: string; categorized_by: string | null;
   rule: string | null; linked_to_id: number | null; batch_id: number | null; notes: string | null;
   lines: TxnLine[]; counter_count: number;
+  /** Only when the list is filtered to an account this entry didn't come from: the entry from that account's side. */
+  seen_from?: { account_id: number; account: string; amount: number; from: string | null };
 }
 
 export interface Check { key: string; label: string; status: "pass" | "fail" | "warn" | "skip"; detail: string }

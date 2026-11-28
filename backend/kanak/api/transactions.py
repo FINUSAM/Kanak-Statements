@@ -83,7 +83,21 @@ def list_txns(account_id: int | None = None, month: str | None = None, status: s
     rows = s.scalars(query.order_by(Transaction.date.desc(), Transaction.seq.desc(), Transaction.id.desc())
                      .limit(min(limit, 500)).offset(offset))
     paths, names = account_paths(s), _rule_names(s)
-    return {"total": total, "items": [txn_out(t, paths, names) for t in rows]}
+    items = []
+    for t in rows:
+        out = txn_out(t, paths, names)
+        if account_id and t.source_account_id != account_id:
+            out["seen_from"] = _seen_from(t, account_id, paths)
+        items.append(out)
+    return {"total": total, "items": items}
+
+
+def _seen_from(t: Transaction, account_id: int, paths: dict) -> dict:
+    """The same entry from the filtered account's side: a card payment from SBI, listed under the card,
+    is money in for the card (+₹1,000), not SBI's −₹1,000."""
+    return {"account_id": account_id, "account": short_path(paths[account_id]),
+            "amount": sum(l.amount for l in t.lines if l.account_id == account_id),
+            "from": short_path(paths[t.source_account_id]) if t.source_account_id else None}
 
 
 @router.get("/transactions/{tid}")

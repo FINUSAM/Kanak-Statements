@@ -83,24 +83,28 @@ export default function Transactions() {
               <thead><tr><th>Date</th><th>Account</th><th>Payee</th><th>Category</th><th className="num">Amount</th></tr></thead>
               <tbody>
                 {items.map((t) => {
-                  const counters = t.lines.filter((l) => !l.is_source);
-                  const open_ = t.status === "uncategorized" || t.status === "transfer_pending";
+                  const view = t.seen_from;
+                  // From the filtered account's side, the "category" is everything else: where the money came from
+                  const counters = view ? t.lines.filter((l) => l.account_id !== view.account_id) : t.lines.filter((l) => !l.is_source);
+                  const open_ = !view && (t.status === "uncategorized" || t.status === "transfer_pending");
+                  const amount = view ? view.amount : t.amount;
                   return (
                     <tr key={t.id} className="click" onClick={() => setOpen(t)}>
                       <td style={{ whiteSpace: "nowrap" }}>{fdate(t.date, true)}</td>
-                      <td className="small"><AccountName path={t.account} /></td>
+                      <td className="small"><AccountName path={view ? view.account : t.account} />
+                        {view && <div className="mut" style={{ fontSize: 11, whiteSpace: "nowrap" }}>{view.from ? `from ${view.from.split(" › ").pop()}` : "manual entry"}</div>}</td>
                       <td>{t.payee ?? t.description}<div className="rd" title={t.raw_description}>{t.type_code ? `${t.type_code} · ` : ""}{t.description}</div>
                         {t.notes && <div className="note" title={t.notes}>✎ {t.notes}</div>}</td>
                       <td onClick={(e) => open_ && e.stopPropagation()}>
                         {open_ ? (
                           <div className="row"><AccountSelect value={null} onChange={(id) => quickSet(t, id)} placeholder={t.status === "transfer_pending" ? "Transfer to which account?" : "Uncategorized"} style={{ maxWidth: 230 }} /></div>
                         ) : counters.length > 1 ? (
-                          <><span className="pill b">Split · {counters.length}</span><div className="small mut">{counters.map((l) => `${l.account.split(" › ").pop()} ${inr(Math.abs(l.amount), { short: true })}`).join(" · ")}</div></>
+                          <>{view ? <span className="small">From</span> : <span className="pill b">Split · {counters.length}</span>}<div className="small mut">{counters.map((l) => `${l.account.split(" › ").pop()} ${inr(Math.abs(l.amount), { short: true })}`).join(" · ")}</div></>
                         ) : (
                           <>{counters[0]?.account} <StatusPill status={t.status} by={t.categorized_by} /></>
                         )}
                       </td>
-                      <td className={`num ${t.is_manual ? "mut" : amountClass(t.amount)}`}>{t.is_manual ? inr(t.amount) : inr(t.amount, { sign: true })}</td>
+                      <td className={`num ${t.is_manual && !view ? "mut" : amountClass(amount)}`}>{t.is_manual && !view ? inr(amount) : inr(amount, { sign: true })}</td>
                     </tr>
                   );
                 })}
