@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { AccountNode, del, get, invalidateAccounts, patch } from "../api";
 import { AccountSelect, ErrorBox, Modal, useAsync } from "../components/common";
 import { CreateAccountModal } from "../components/CreateAccount";
@@ -12,6 +13,8 @@ export default function Accounts() {
   const [closed, setClosed] = useState<Set<number>>(new Set());
   const [creating, setCreating] = useState<{ parent: number } | null>(null);
   const [editing, setEditing] = useState<AccountNode | null>(null);
+  const navigate = useNavigate();
+  const txnsOf = (id: number) => `/transactions?account=${id}`;  // all time: the balance column is all time too
 
   const refresh = () => { invalidateAccounts(); reload(); };
   const toggle = (id: number) => setClosed((c) => { const n = new Set(c); n.has(id) ? n.delete(id) : n.add(id); return n; });
@@ -22,10 +25,12 @@ export default function Accounts() {
       const isClosed = closed.has(n.id);
       const cls = n.parent_id === null ? "root grp" : n.is_group ? "grp" : "";
       rows.push(
-        <tr key={n.id} className={cls} onClick={() => n.is_group && toggle(n.id)}>
+        <tr key={n.id} className={n.is_group ? cls : "click"} title={n.is_group ? undefined : "Show this account's transactions"}
+          onClick={() => (n.is_group ? toggle(n.id) : navigate(txnsOf(n.id)))}>
           <td style={{ paddingLeft: 10 + depth * 22 }}>
             <span className={`car${isClosed ? " closed" : ""}`}>{n.is_group ? "▾" : ""}</span>
-            {n.name}{n.last4 && <span className="mut"> ••{n.last4}</span>}
+            {n.is_group ? n.name : <Link to={txnsOf(n.id)} onClick={(e) => e.stopPropagation()} style={{ color: "inherit" }}>{n.name}</Link>}
+            {n.last4 && <span className="mut"> ••{n.last4}</span>}
             {n.archived && <span className="pill" style={{ marginLeft: 6 }}>archived</span>}
             {n.is_group && n.children.length === 0 && <span className="mut small"> (empty)</span>}
           </td>
