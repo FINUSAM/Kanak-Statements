@@ -376,7 +376,10 @@ function CheckIcon({ s }: { s: Check["status"] }) {
 function PreviewStep({ p, busy, onBack, onCommit }: { p: any; busy: boolean; onBack: () => void; onCommit: () => void }) {
   const [showDup, setShowDup] = useState(false);
   const [showSkipped, setShowSkipped] = useState(false);
-  const failed = p.checks.some((c: Check) => c.status === "fail");
+  const fails = p.checks.filter((c: Check) => c.status === "fail");
+  const failed = fails.length > 0;
+  // A gap to the statements already imported is about what's missing, not about this file
+  const onlyGap = failed && fails.every((c: Check) => c.key === "continuity");
   const rows = p.rows.filter((r: any) => showDup || !r.duplicate);
   return (
     <section>
@@ -396,7 +399,9 @@ function PreviewStep({ p, busy, onBack, onCommit }: { p: any; busy: boolean; onB
         <table><tbody>
           {p.checks.map((c: Check) => <tr key={c.key}><td style={{ width: 200 }}><CheckIcon s={c.status} /> {c.label}</td><td>{c.detail}</td></tr>)}
         </tbody></table>
-        {failed && <div className="err">A check failed. You can still import, but look at the rows first: the file may be cut off or the wrong format may be selected.</div>}
+        {failed && (onlyGap
+          ? <div className="warnbox">This file reads correctly, but it doesn't join up with the statements you already have (see Continuity): a statement in between is probably missing. It's safe to import; import the missing one too and this clears up.</div>
+          : <div className="err">A check failed. You can still import, but look at the rows first: the file may be cut off or the wrong format may be selected.</div>)}
         {p.skipped_count > 0 && (
           <div className="small" style={{ marginTop: 8 }}>
             {p.skipped_count} non-transaction rows were skipped. <button className="btn link" onClick={() => setShowSkipped(!showSkipped)}>{showSkipped ? "hide" : "show"}</button>
