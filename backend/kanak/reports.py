@@ -219,6 +219,7 @@ def health(s: Session, accounts: dict, bal: dict) -> list[dict]:
                 elif not failed:
                     items.append({"level": "ok", "title": f"{name}: balances agree",
                                   "detail": f"Ledger matches the statement total on {b.period_to:%d %b %Y}."})
+    items += _unchecked(s, accounts, bal, by_acc, labels)
     pending = s.scalar(select(func.count()).select_from(Transaction).where(Transaction.status == "transfer_pending"))
     if pending:
         items.append({"level": "warn", "title": f"{pending} transfer(s) need an account",
@@ -252,3 +253,47 @@ def person_history(s: Session, account_id: int) -> list[dict]:
                     "detail": t.description, "via": via, "total": t.source_amount if t.source_account_id else None,
                     "note": t.notes, "amount": line.amount, "balance": run})
     return out
+
+
+SLACK_DAYS = 3  # a payment can leave the bank a day or two before the card statement shows it
+
+
+def _unchecked(s: Session, accounts: dict, bal: dict, by_acc: dict, labels: dict) -> list[dict]:
+    """What the balance checks above can't see: money recorded in an account whose own statements
+    aren't all there. "Balances agree" only covers the statements that were imported."""
+    from .money import fmt_inr
+    items = []
+    # every line into an account that came from somewhere else (another account's statement, or a manual entry)
+    q = (select(Line.account_id, Transaction.date, Line.amount)
+         .join(Transaction, Transaction.id == Line.transaction_id)
+         .where(Line.is_source.is_(False)))
+    others: dict[int, list] = {}
+    for acc_id, d, amt in s.execute(q):
+        others.setdefault(acc_id, []).append((d, amt))
+
+    for a in accounts.values():
+        if a.is_group or a.archived:
+            continue
+        rows = others.get(a.id, [])
+        if a.kind in STATEMENT_KINDS and a.id not in by_acc and rows:
+            ins, outs = sum(x for _, x in rows if x > 0), -sum(x for _, x in rows if x < 0)
+            first, last = min(d for d, _ in rows), max(d for d, _ in rows)
+            items.append({"level": "bad", "title": f"{labels[a.id]}: no statements imported",
+                          "detail": f"{len(rows)} entries from your other accounts ({fmt_inr(ins)} in, {fmt_inr(outs)} out, "
+                                    f"{first:%d %b %Y} – {last:%d %b %Y}), but none of its own statements. Its balance "
+                                    f"({fmt_inr(bal.get(a.id, 0))}) can't be checked and its spending is missing."})
+        elif a.id in by_acc and rows:
+            starts = min((b.period_from for b in by_acc[a.id] if b.period_from), default=None)
+            early = sorted(r for r in rows if starts and r[0] < starts - timedelta(days=SLACK_DAYS))
+            if early:
+                d, amt = early[0]
+                more = f" and {len(early) - 1} more" if len(early) > 1 else ""
+                items.append({"level": "warn", "title": f"{labels[a.id]}: entries before its first statement",
+                              "detail": f"Its statements start on {starts:%d %b %Y}, but {d:%d %b %Y} {fmt_inr(amt)}{more} was recorded "
+                                        "earlier from another account. An earlier statement is probably missing (or, for money from "
+                                        "before your records begin, use Equity › Opening balances)."})
+        if a.kind == "cash" and bal.get(a.id, 0) < 0:
+            items.append({"level": "warn", "title": f"{labels[a.id]} is below zero",
+                          "detail": f"It shows {fmt_inr(bal[a.id])}: more cash recorded going out than coming in. Add the cash you "
+                                    "had as its opening balance, or the cash withdrawals that are missing."})
+    return items

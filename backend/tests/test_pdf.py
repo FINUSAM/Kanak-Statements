@@ -355,3 +355,39 @@ def test_older_axis_statement_imported_after_newer_moves_the_opening_balance(cli
     october = next(b for b in client.get("/api/imports").json() if b["period_to"] == "2026-10-13")
     client.post(f"/api/imports/{october['id']}/undo")
     assert acc()["opening_balance"] == -due
+
+
+def test_health_flags_what_the_balance_checks_cannot_see(client):
+    """A card paid from the bank but with no statements of its own, entries older than an account's
+    first statement, and cash below zero: none of these show up as "ledger and statement differ"."""
+    card = new_account(client, "Liabilities › Credit cards", "Other card", kind="credit_card")
+    sbi = new_account(client, "Assets › Bank accounts", "SBI Savings")
+    bank = sbi_like([(date(2026, 8, 20), " WDL TFR   UPI/DR/600000000001/CRED Club/UTIB/cred.club@/pay   0000000000002 AT 00001 SAMPLE",
+                      -500000)], 1_000_000, period=("01-08-2026", "31-08-2026"))
+    b = client.post("/api/imports", files={"file": ("Email_Statement.xlsx", bank, "application/octet-stream")}).json()
+    preview(client, b, sbi)
+    client.post(f"/api/imports/{b['batch_id']}/commit")
+    pay = client.get("/api/transactions", params={"account_id": sbi}).json()["items"][0]
+    client.post("/api/transactions/categorize", json={"ids": [pay["id"]], "account_id": card})
+
+    health = lambda: {h["title"]: h for h in client.get("/api/dashboard").json()["health"]}  # noqa: E731
+    h = health()
+    assert h["Credit cards › Other card: no statements imported"]["level"] == "bad"
+    assert "20 Aug 2026" in h["Credit cards › Other card: no statements imported"]["detail"]
+    assert "Credit cards › Other card: balances agree" not in h
+
+    # its first statement starts in October, but the August payment is older than that
+    up = upload(client, slice_card_pdf(OCT_NOV)).json()
+    preview(client, up, card)
+    client.post(f"/api/imports/{up['batch_id']}/commit")
+    h = health()
+    assert "Credit cards › Other card: no statements imported" not in h
+    early = h["Credit cards › Other card: entries before its first statement"]
+    assert early["level"] == "warn" and "20 Aug 2026" in early["detail"] and "13 Oct 2026" in early["detail"]
+
+    # cash can't go below zero
+    cash = acct_id(client, "Assets › Cash & wallets › Cash in hand")
+    food = acct_id(client, "Expenses › Food › Eating out")
+    client.post("/api/transactions", json={"date": "2026-08-10", "description": "Lunch", "lines": [
+        {"account_id": cash, "amount": -30000}, {"account_id": food, "amount": 30000}]})
+    assert health()["Cash & wallets › Cash in hand is below zero"]["level"] == "warn"
