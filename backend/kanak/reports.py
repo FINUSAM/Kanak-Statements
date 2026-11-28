@@ -210,15 +210,18 @@ def health(s: Session, accounts: dict, bal: dict) -> list[dict]:
             # No running balance (card statements): compare the ledger on the statement's closing day
             b = next((x for x in reversed(bs) if x.closing_balance is not None and x.period_to), None)
             if b is not None:
-                at = ledger.balances(s, end=b.period_to).get(acc_id, 0)
+                # some cards list rows dated after the period (interest charged on the statement date)
+                last_row = s.scalar(select(func.max(Transaction.date)).where(Transaction.batch_id == b.id))
+                on = max(b.period_to, last_row) if last_row else b.period_to
+                at = ledger.balances(s, end=on).get(acc_id, 0)
                 if at != b.closing_balance:
                     items.append({"level": "warn", "title": f"{name}: ledger and statement differ",
-                                  "detail": f"On {b.period_to:%d %b %Y} the statement says {b.closing_balance / 100:,.2f}, "
+                                  "detail": f"On {on:%d %b %Y} the statement says {b.closing_balance / 100:,.2f}, "
                                             f"the ledger says {at / 100:,.2f}. Check the opening balance, a missing statement, "
                                             "or a payment recorded on the wrong date."})
                 elif not failed:
                     items.append({"level": "ok", "title": f"{name}: balances agree",
-                                  "detail": f"Ledger matches the statement total on {b.period_to:%d %b %Y}."})
+                                  "detail": f"Ledger matches the statement total on {on:%d %b %Y}."})
     items += _unchecked(s, accounts, bal, by_acc, labels)
     pending = s.scalar(select(func.count()).select_from(Transaction).where(Transaction.status == "transfer_pending"))
     if pending:

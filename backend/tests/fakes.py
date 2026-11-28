@@ -281,3 +281,42 @@ def axis_card_pdf(rows: list[tuple[date, str, int]], opening_due: int, month: st
              (284, 740, "Loan Amount"), (53, 720, "1"), (162, 720, "SHOP"), (286, 720, "₹12000.00"),
              (239, 700, "**End of Active Loans Summary**"), (528, 40, "Page 2 of 2")]
     return make_pdf([page, loans], size=(595, 842), password=password)
+
+
+def sbm_card_pdf(rows: list[tuple[date, str, int]], opening_due: int, period=("10-09-2026", "09-10-2026"),
+                 due_on="25-10-2026", last4: str = "4321", password: str | None = "TEST1234", desc_x: float = 96) -> bytes:
+    """Mirrors the SBM ZET credit card PDF: card details, a statement summary with each value under its
+    label, a calculation summary, then a Date / Description / Purchase/Debit / Payment/Credit table
+    (oldest first, '-' on the empty side), then pages of reference text that must not be read as rows.
+    rows: (date, details, +in/-out paise). desc_x moves the description column (it shifts between months)."""
+    def amt(p):
+        r, ps = divmod(abs(p), 100)
+        return str(r) if ps == 0 else f"{r}.{ps:02d}"
+
+    debits = -sum(a for _, _, a in rows if a < 0)
+    credits = sum(a for _, _, a in rows if a > 0)
+    due = opening_due + debits - credits
+    page = [(26, 800, "Full"), (85, 795, "TEST PERSON"), (26, 788, "Name:"), (85, 770, "SOME STREET, SOMEWHERE 600001"),
+            (26, 752, "Card"), (85, 746, f"5555XXXXXXXX{last4}"), (26, 740, "Number:"),
+            (196, 715, "SBM ZET Credit Card Statement"), (251, 700, "Statement Summary"),
+            (25, 685, f"Statement Date : {period[1]}"), (400, 685, f"Statement Duration : {period[0]} to {period[1]}"),
+            (25, 670, "Payment Due Date"), (243, 670, "Total Amount Due"), (416, 670, "Minimum Amount Due"),
+            (25, 658, due_on), (243, 658, amt(due)), (416, 658, amt(due // 20)),
+            (25, 643, "Credit Limit"), (243, 643, "Available Credit Limit"), (416, 643, "Available Cash Limit"),
+            (25, 631, "10000"), (243, 631, "10000.00"), (416, 631, "0"),
+            (248, 616, "Calculation summary"),
+            (25, 601, "Opening Balance"), (141, 601, "Purchase/Debits"), (251, 601, "Finance Charges"),
+            (364, 601, "Payment/Credit"), (471, 601, "Total Amount Due"),
+            (25, 589, amt(opening_due)), (141, 589, amt(debits)), (251, 589, "0"), (364, 589, amt(credits)), (471, 589, amt(due)),
+            (272, 574, "Transactions"),
+            (25, 559, "Date"), (desc_x, 559, "Transaction Description/Narration"), (412, 559, "Purchase/Debit"), (502, 559, "Payment/Credit")]
+    y = 545
+    for d, details, a in rows:
+        page += [(25, y, d.strftime("%d-%m-%Y")), (desc_x, y, details),
+                 (412, y, amt(a) if a < 0 else "-"), (502, y, amt(a) if a > 0 else "-")]
+        y -= 14
+    page += [(246, y - 6, "Important Information"),
+             (60, y - 20, "Method of Payment: You can pay the outstanding dues on the app via UPI."),
+             (34, y - 34, "Purchase on 20th April 2022"), (252, y - 34, "Rs.2000"),
+             (34, y - 48, "Total Amount Due"), (252, y - 48, "Rs.1342.62")]
+    return make_pdf([page], size=(595, 842), password=password)

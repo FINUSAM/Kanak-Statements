@@ -391,3 +391,49 @@ def test_health_flags_what_the_balance_checks_cannot_see(client):
     client.post("/api/transactions", json={"date": "2026-08-10", "description": "Lunch", "lines": [
         {"account_id": cash, "amount": -30000}, {"account_id": food, "amount": 30000}]})
     assert health()["Cash & wallets › Cash in hand is below zero"]["level"] == "warn"
+
+
+SBM_SEP_OCT = [
+    (date(2026, 9, 12), "UPI/DR/000000000001/Tea stall/YESB/tea@ok/Payment fr", -2000),
+    (date(2026, 9, 17), "UPI/DR/000000000002/Mobile rech/UTIB/recharge@ok/UPIIntent", -19900),
+    (date(2026, 9, 25), "Bill Payment/bill amount", 50000),
+    (date(2026, 10, 3), "UPI/DR/000000000003/Green groce/YESB/grocer@ok/Payment fr", -45050),
+]
+
+
+def test_sbm_card_pdf(client):
+    from .fakes import sbm_card_pdf
+
+    card = new_account(client, "Liabilities › Credit cards", "SBM card", kind="credit_card")
+    data = sbm_card_pdf(SBM_SEP_OCT, 50000)
+    assert upload(client, data).json()["code"] == "password_required"
+    up = upload(client, data, password="TEST1234", account_id=str(card), remember="true").json()
+    top = up["detections"][0]
+    assert top["name"] == "SBM · ZET credit card (PDF)" and top["score"] == 100
+    assert all(d["score"] == 0 for d in up["detections"][1:])
+
+    p = preview(client, up, card)
+    assert p["rows_found"] == len(SBM_SEP_OCT)  # the reference text after the table isn't read as rows
+    assert [(r["date"], r["amount"]) for r in p["rows"]] == [(d.isoformat(), a) for d, _, a in SBM_SEP_OCT]
+    due = 50000 - sum(a for _, _, a in SBM_SEP_OCT)
+    c = checks(p)
+    assert c["summary"]["status"] == "pass", c["summary"]
+    assert p["opening_balance"] == -50000 and p["closing_balance"] == -due
+    assert (p["meta"]["account_last4"], p["meta"]["period_from"], p["meta"]["period_to"], p["meta"]["due_date"]) == \
+        ("4321", "2026-09-10", "2026-10-09", "2026-10-25")
+    client.post(f"/api/imports/{up['batch_id']}/commit")
+    again = preview(client, upload(client, data, account_id=str(card)).json(), card)  # saved password
+    assert again["rows_duplicate"] == len(SBM_SEP_OCT) and again["rows_new"] == 0
+
+    # next month: the columns sit elsewhere, interest and GST appear as rows, and it opens where this one closed
+    nov = [(date(2026, 10, 29), "Repayment/BBPS Repayment", due), (date(2026, 11, 10), "INTEREST/FINANCE CHARGES", -504),
+           (date(2026, 11, 10), "FINANCE CHARGES GST", -91)]
+    up2 = upload(client, sbm_card_pdf(nov, due, period=("10-10-2026", "09-11-2026"), due_on="25-11-2026", desc_x=115),
+                 account_id=str(card)).json()
+    p2 = preview(client, up2, card)
+    assert [r["amount"] for r in p2["rows"]] == [due, -504, -91]
+    assert checks(p2)["summary"]["status"] == "pass" and checks(p2)["continuity"]["status"] == "pass", checks(p2)["continuity"]
+    client.post(f"/api/imports/{up2['batch_id']}/commit")
+    dash = client.get("/api/dashboard").json()
+    assert next(a for a in dash["accounts"] if a["id"] == card)["balance"] == -595
+    assert any(h["title"] == "Credit cards › SBM card: balances agree" for h in dash["health"])
