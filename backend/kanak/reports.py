@@ -176,9 +176,14 @@ def health(s: Session, accounts: dict, bal: dict) -> list[dict]:
     today = date.today()
     for acc_id, bs in by_acc.items():
         name = labels[acc_id]
-        covered_to = None
+        covered_to, prev = None, None
         for b in bs:
-            continuous = any(c["key"] == "continuity" and c["status"] == "pass" for c in (b.checks or []))
+            # dates can look apart (a statement's first row isn't the first day of its cycle), but if this
+            # one opens exactly where the previous one closed, nothing is missing in between
+            continuous = any(c["key"] == "continuity" and c["status"] == "pass" for c in (b.checks or [])) or (
+                prev is not None and prev.closing_balance is not None and b.opening_balance is not None
+                and prev.closing_balance == b.opening_balance)
+            prev = b
             if covered_to and b.period_from and b.period_from > covered_to + timedelta(days=1) and not continuous:
                 items.append({"level": "bad", "title": f"{name}: statements missing",
                               "detail": f"Nothing imported between {covered_to:%d %b %Y} and {b.period_from:%d %b %Y}."})

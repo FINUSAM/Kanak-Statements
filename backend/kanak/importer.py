@@ -340,6 +340,33 @@ def _checks(s: Session, res, account: Account, new_rows: list[dict], opening: in
     return checks
 
 
+# ---------- opening balance ----------
+
+def _refresh_opening(s: Session, account: Account, also_from: tuple = ()) -> bool:
+    """The account starts where its earliest imported statement starts.
+
+    Statements can be imported in any order, so when an older one comes in after a newer one, the
+    opening balance moves back to the older statement's opening (and to zero when the last import is
+    undone). An opening you typed yourself is never touched: we only replace one that came from a
+    statement. Returns True if it changed."""
+    batches = list(s.scalars(select(ImportBatch).where(
+        ImportBatch.account_id == account.id, ImportBatch.status == "committed", ImportBatch.period_from.is_not(None))
+        .order_by(ImportBatch.period_from, ImportBatch.id)))
+    from_statements = {b.opening_balance for b in batches if b.opening_balance is not None} | set(also_from) | {0}
+    if (account.opening_balance or 0) not in from_statements:
+        return False
+    if not batches:
+        new, when = 0, None
+    elif batches[0].opening_balance is None:
+        return False
+    else:
+        new, when = batches[0].opening_balance, batches[0].period_from - timedelta(days=1)
+    if (account.opening_balance or 0, account.opening_date) == (new, when):
+        return False
+    account.opening_balance, account.opening_date = new, when
+    return True
+
+
 # ---------- step 3: commit ----------
 
 def commit(s: Session, batch: ImportBatch) -> dict:
@@ -350,12 +377,7 @@ def commit(s: Session, batch: ImportBatch) -> dict:
     preview = build_preview(s, batch, account, fmt)  # recompute: data may have changed since
     new_rows = [r for r in preview["rows"] if not r["duplicate"]]
 
-    first_import = s.scalars(select(Transaction.id).where(Transaction.source_account_id == account.id).limit(1)).first() is None
     notes = []
-    if first_import and account.opening_balance == 0 and preview["opening_balance"] is not None:
-        account.opening_balance = preview["opening_balance"]
-        account.opening_date = date.fromisoformat(preview["rows"][0]["date"]) - timedelta(days=1) if preview["rows"] else None
-        notes.append(f"Opening balance set to {fmt_inr(account.opening_balance)} from the statement")
     if not account.last4 and preview["meta"].get("account_last4"):
         account.last4 = preview["meta"]["account_last4"]
     account.default_format_id = fmt.id
@@ -382,6 +404,9 @@ def commit(s: Session, batch: ImportBatch) -> dict:
     batch.period_from = date.fromisoformat(preview["period_from"]) if preview["period_from"] else None
     batch.period_to = date.fromisoformat(preview["period_to"]) if preview["period_to"] else None
     batch.opening_balance, batch.closing_balance = preview["opening_balance"], preview["closing_balance"]
+    s.flush()
+    if _refresh_opening(s, account):
+        notes.append(f"Opening balance set to {fmt_inr(account.opening_balance)} from the earliest statement")
     s.commit()
     return {
         "batch_id": batch.id, "imported": len(new_rows), "duplicates_skipped": preview["rows_duplicate"],
@@ -415,10 +440,10 @@ def undo(s: Session, batch: ImportBatch) -> dict:
         s.delete(t)
     s.flush()
     batch.status = "undone"
-    # If this was the only import, the opening balance it set no longer applies
+    s.flush()
+    # The opening balance follows the earliest statement still imported (zero when none is left)
     acc = s.get(Account, batch.account_id) if batch.account_id else None
-    if (acc and acc.opening_balance == batch.opening_balance
-            and not s.scalars(select(Transaction.id).where(Transaction.source_account_id == acc.id).limit(1)).first()):
-        acc.opening_balance, acc.opening_date = 0, None
+    if acc:
+        _refresh_opening(s, acc, also_from=(batch.opening_balance,) if batch.opening_balance is not None else ())
     s.commit()
     return {"removed": len(txns), "restored_linked": restored}

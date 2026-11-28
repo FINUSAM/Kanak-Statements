@@ -318,3 +318,40 @@ def test_axis_card_pdf(client):
     client.post(f"/api/imports/{up2['batch_id']}/commit")
     health = client.get("/api/dashboard").json()["health"]
     assert not any("missing" in h["title"] for h in health)
+
+
+def test_older_axis_statement_imported_after_newer_moves_the_opening_balance(client):
+    """Import November, then October: the account now starts where October starts, the two
+    statements count as joined up, and undoing October puts the start back at November's."""
+    from .fakes import axis_card_pdf
+
+    card = new_account(client, "Liabilities › Credit cards", "Axis card", kind="credit_card")
+    due = AXIS_OPENING - sum(a for _, _, a in SEP_OCT)
+    nov = [(date(2026, 10, 25), "MB/IB PAYMENT #TEST0000000002", due), (date(2026, 11, 2), "BAKERY", -50000)]
+
+    def bring_in(data):
+        up = upload(client, data, password="TEST1234", account_id=str(card)).json()
+        preview(client, up, card)
+        return client.post(f"/api/imports/{up['batch_id']}/commit").json()
+
+    bring_in(axis_card_pdf(nov, due, month="Nov 2026", due_date="09 Dec '26"))
+    def acc():
+        stack = list(client.get("/api/accounts").json())
+        while stack:
+            n = stack.pop()
+            if n["id"] == card:
+                return n
+            stack += n.get("children", [])
+    assert acc()["opening_balance"] == -due
+
+    res = bring_in(axis_card_pdf(SEP_OCT, AXIS_OPENING))
+    assert acc()["opening_balance"] == -AXIS_OPENING and acc()["opening_date"] == "2026-09-18"
+    assert any("earliest statement" in n for n in res["notes"])
+    dash = client.get("/api/dashboard").json()
+    assert next(a for a in dash["accounts"] if a["id"] == card)["balance"] == -50000
+    assert not any("missing" in h["title"] for h in dash["health"])
+    assert any(h["title"] == "Credit cards › Axis card: balances agree" for h in dash["health"])
+
+    october = next(b for b in client.get("/api/imports").json() if b["period_to"] == "2026-10-13")
+    client.post(f"/api/imports/{october['id']}/undo")
+    assert acc()["opening_balance"] == -due
