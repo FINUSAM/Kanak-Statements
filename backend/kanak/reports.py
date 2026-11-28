@@ -166,6 +166,8 @@ def card_status(s: Session, acc: Account, last: ImportBatch | None) -> dict | No
 
 
 def health(s: Session, accounts: dict, bal: dict) -> list[dict]:
+    from .api import account_labels
+    labels = account_labels(s)
     items = []
     batches = list(s.scalars(select(ImportBatch).where(ImportBatch.status == "committed").order_by(ImportBatch.account_id, ImportBatch.period_from)))
     by_acc: dict[int, list[ImportBatch]] = {}
@@ -173,7 +175,7 @@ def health(s: Session, accounts: dict, bal: dict) -> list[dict]:
         by_acc.setdefault(b.account_id, []).append(b)
     today = date.today()
     for acc_id, bs in by_acc.items():
-        name = accounts[acc_id].name
+        name = labels[acc_id]
         covered_to = None
         for b in bs:
             continuous = any(c["key"] == "continuity" and c["status"] == "pass" for c in (b.checks or []))
@@ -235,7 +237,8 @@ def person_history(s: Session, account_id: int) -> list[dict]:
     acc = s.get(Account, account_id)
     run = acc.opening_balance if acc else 0
     out = []
-    accounts = {a.id: a.name for a in s.scalars(select(Account))}
+    from .api import account_labels
+    accounts = account_labels(s)
     for line, t in s.execute(q):
         run += line.amount
         via = accounts.get(t.source_account_id) if t.source_account_id else "manual"

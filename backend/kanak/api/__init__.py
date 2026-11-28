@@ -26,6 +26,11 @@ def short_path(full: str) -> str:
     return " › ".join(parts[1:]) if len(parts) > 1 else full
 
 
+def account_labels(s: Session) -> dict[int, str]:
+    """Account names as shown in lists: 'Bank accounts › Slice', 'Credit cards › Slice' (two accounts can share a name)."""
+    return {i: short_path(p) for i, p in account_paths(s).items()}
+
+
 class LineIn(BaseModel):
     account_id: int
     amount: int

@@ -88,7 +88,7 @@ export default function Transactions() {
                   return (
                     <tr key={t.id} className="click" onClick={() => setOpen(t)}>
                       <td style={{ whiteSpace: "nowrap" }}>{fdate(t.date, true)}</td>
-                      <td className="small">{t.account?.split(" › ").pop() ?? <span className="mut">manual</span>}</td>
+                      <td className="small"><AccountName path={t.account} /></td>
                       <td>{t.payee ?? t.description}<div className="rd" title={t.raw_description}>{t.type_code ? `${t.type_code} · ` : ""}{t.description}</div>
                         {t.notes && <div className="note" title={t.notes}>✎ {t.notes}</div>}</td>
                       <td onClick={(e) => open_ && e.stopPropagation()}>
@@ -125,6 +125,14 @@ export default function Transactions() {
 }
 
 /** The row's payee: rename it, or split it when one short bank name covers several UPI IDs. */
+/** "Bank accounts › Slice": the group in small grey above the name, so a card and a bank account with the same name differ. */
+function AccountName({ path }: { path: string | null }) {
+  if (!path) return <span className="mut">manual</span>;
+  const parts = path.split(" › ");
+  const name = parts.pop();
+  return <>{parts.length > 0 && <div className="mut" style={{ fontSize: 11, whiteSpace: "nowrap" }}>{parts.join(" › ")} ›</div>}{name}</>;
+}
+
 function PayeeBox({ payeeId, upi, onChanged }: { payeeId: number; upi: string | null; onChanged: () => void }) {
   const { data: p } = useAsync(() => get(`/payees/${payeeId}`), [payeeId]);
   const [name, setName] = useState<string | null>(null);

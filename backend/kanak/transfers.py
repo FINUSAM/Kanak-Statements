@@ -18,9 +18,9 @@ def _words(acc: Account) -> list[str]:
     return ws
 
 
-def _summ(t: Transaction, accounts: dict) -> dict:
+def _summ(t: Transaction, labels: dict) -> dict:
     return {"id": t.id, "date": t.date.isoformat(), "account_id": t.source_account_id,
-            "account": accounts[t.source_account_id].name if t.source_account_id in accounts else None,
+            "account": labels.get(t.source_account_id),
             "payee": t.payee.name if t.payee else None, "description": t.description,
             "amount": t.source_amount, "status": t.status}
 
@@ -39,7 +39,9 @@ def _card_dues(s: Session, accounts: dict) -> dict[int, set[int]]:
 
 
 def suggestions(s: Session) -> list[dict]:
+    from .api import account_labels
     accounts = {a.id: a for a in s.scalars(select(Account))}
+    labels = account_labels(s)
     rejected = {(r.a_id, r.b_id) for r in s.scalars(select(TransferRejection))}
     open_txns = list(s.scalars(select(Transaction).where(Transaction.status.in_(OPEN), Transaction.source_account_id.is_not(None))
                                .order_by(Transaction.date)))
@@ -68,12 +70,12 @@ def suggestions(s: Session) -> list[dict]:
                 hits = [w for w in _words(accounts[y.source_account_id]) if w in text]
                 if hits:
                     score += 20
-                    reasons.append(f"“{hits[0]}” appears in the {accounts[x.source_account_id].name} description")
+                    reasons.append(f"“{hits[0]}” appears in the {labels[x.source_account_id]} description")
                     break
             for x in (a, b):
                 if abs(x.source_amount) in card_dues.get(x.source_account_id, ()):
                     score += 20
-                    reasons.append(f"Pays the full amount due on {accounts[x.source_account_id].name}")
+                    reasons.append(f"Pays the full amount due on {labels[x.source_account_id]}")
                     break
             if "transfer_pending" in (a.status, b.status):
                 score += 10
@@ -85,7 +87,7 @@ def suggestions(s: Session) -> list[dict]:
             continue
         used |= {a.id, b.id}
         out.append({"kind": "pair", "score": min(score, 100), "reasons": reasons,
-                    "a": _summ(a, accounts), "b": _summ(b, accounts)})
+                    "a": _summ(a, labels), "b": _summ(b, labels)})
 
     # B) an open row whose other side was already recorded from the other statement
     for b in open_txns:
@@ -101,8 +103,8 @@ def suggestions(s: Session) -> list[dict]:
                 continue
             used.add(b.id)
             out.append({"kind": "already_recorded", "score": 90,
-                        "reasons": [f"Already recorded as a transfer from {accounts[a.source_account_id].name}"],
-                        "a": _summ(a, accounts), "b": _summ(b, accounts)})
+                        "reasons": [f"Already recorded as a transfer from {labels[a.source_account_id]}"],
+                        "a": _summ(a, labels), "b": _summ(b, labels)})
             break
     out.sort(key=lambda x: -x["score"])
     return out

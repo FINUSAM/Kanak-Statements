@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import activity, importer, vault
+from . import account_labels
 from ..db import get_session
 from ..formats.engine import norm
 from ..models import Account, Activity, ImportBatch, StatementFormat, utcnow
@@ -77,7 +78,7 @@ async def upload(file: UploadFile = File(...), password: str | None = Form(None)
 
 @router.get("/imports")
 def list_imports(s: Session = Depends(get_session)):
-    accounts = {a.id: a.name for a in s.scalars(select(Account))}
+    accounts = account_labels(s)
     rows = s.scalars(select(ImportBatch).where(ImportBatch.status.in_(("committed", "undone"))).order_by(ImportBatch.id.desc()))
     return [_summary(b, accounts) for b in rows]
 
@@ -85,7 +86,7 @@ def list_imports(s: Session = Depends(get_session)):
 @router.get("/imports/{bid}")
 def get_import(bid: int, s: Session = Depends(get_session)):
     b = _batch(s, bid)
-    accounts = {a.id: a.name for a in s.scalars(select(Account))}
+    accounts = account_labels(s)
     return {**_summary(b, accounts), "preview": b.preview}
 
 

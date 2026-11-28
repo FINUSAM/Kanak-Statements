@@ -66,7 +66,9 @@ def test_slice_card_pdf_is_detected_parsed_and_checked(client):
     row = next(a for a in dash["accounts"] if a["id"] == card)
     assert row["balance"] == -SPENT
     assert row["card"]["due"] == SPENT and row["card"]["left"] == SPENT and row["card"]["due_date"] == "2026-11-28"
-    assert any(h["title"] == "slice card: balances agree" for h in dash["health"])
+    assert any(h["title"] == "Credit cards › slice card: balances agree" for h in dash["health"])
+    # lists name the account with its group, so a card and a bank account with the same name can be told apart
+    assert client.get("/api/imports").json()[0]["account"] == "Credit cards › slice card"
 
 
 def test_card_payment_pairs_and_next_statement_continues(client):
@@ -260,7 +262,7 @@ def test_axis_card_pdf(client):
     row = next(a for a in dash["accounts"] if a["id"] == card)
     assert row["balance"] == -due  # opening balance was taken from the statement
     assert row["card"]["due"] == due and row["card"]["due_date"] == "2026-11-09"
-    assert any(h["title"] == "Axis card: balances agree" for h in dash["health"])
+    assert any(h["title"] == "Credit cards › Axis card: balances agree" for h in dash["health"])
 
     # next month: picked up with the saved password, continues from this one, and the date gap
     # between the two statements (no period printed) is not reported as a missing statement
