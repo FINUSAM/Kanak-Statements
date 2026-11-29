@@ -136,6 +136,92 @@ def dashboard(s: Session, month: str | None = None) -> dict:
     }
 
 
+def _today() -> date:
+    return date.today()  # tests move the clock by replacing this
+
+
+def _on_day(y: int, m: int, day: int) -> date:
+    """That day of the month, or the month's last day when it's shorter (a 31st bill day in February)."""
+    y, m = y + (m - 1) // 12, (m - 1) % 12 + 1
+    last = (date(y, m, 28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    return date(y, m, min(day, last.day))
+
+
+def _add_month(d: date, n: int = 1, day: int | None = None) -> date:
+    return _on_day(d.year, d.month + n, day or d.day)
+
+
+BILL_READY_DAYS = 2  # banks usually send a card bill a day or two after it closes
+
+
+def _due_date(b: ImportBatch) -> date | None:
+    v = (((b.preview or {}).get("meta") or {}).get("due_date")
+         or (((b.preview or {}).get("summary") or {}).get("due_date")))
+    try:
+        return date.fromisoformat(v) if v else None
+    except (TypeError, ValueError):
+        return None
+
+
+def statements_to_import(s: Session, accounts: dict) -> list[dict]:
+    """Which statements you can download now, from what's already imported.
+
+    Cards bill on the same day each month, so the day comes from the statements you imported (the most
+    common closing day of the last few; some banks end a statement on its last row's date, a few days
+    early). The next bill closes on that day after the last one and is ready a couple of days later.
+    Bank accounts and wallets have no bill: a fresh statement is suggested a month after the last one."""
+    from .api import account_labels
+    labels = account_labels(s)
+    today = _today()
+    batches = list(s.scalars(select(ImportBatch).where(ImportBatch.status == "committed", ImportBatch.period_to.is_not(None))
+                             .order_by(ImportBatch.period_to)))
+    by_acc: dict[int, list[ImportBatch]] = {}
+    for b in batches:
+        by_acc.setdefault(b.account_id, []).append(b)
+    used = set(s.scalars(select(Line.account_id).distinct()))
+    order = {"due": 0, "never": 1, "soon": 2, "ok": 3}
+    out = []
+    for a in accounts.values():
+        if a.is_group or a.archived or a.kind not in STATEMENT_KINDS:
+            continue
+        bs = by_acc.get(a.id, [])
+        item = {"account_id": a.id, "account": labels.get(a.id, a.name), "kind": a.kind, "last_to": None,
+                "next_from": None, "next_to": None, "ready_on": None, "count": 0}
+        if not bs:
+            if a.id not in used:
+                continue  # an account you never used: nothing to ask for
+            out.append({**item, "status": "never"})
+            continue
+        last = bs[-1].period_to
+        item["last_to"], item["next_from"] = last.isoformat(), (last + timedelta(days=1)).isoformat()
+        if a.kind == "credit_card":
+            # A statement never ends after its bill day, but some end on their last row's date, so the
+            # latest closing day of the last few statements is the bill day.
+            day = max(b.period_to.day for b in bs[-4:])
+            due = _due_date(bs[-1])
+            # the bill the last statement belongs to closed on that day before its due date (bills are due
+            # two to four weeks after they close); without a due date, it's the first one after its last row
+            close = _on_day(last.year, last.month - 1, day)
+            if due:
+                while close <= due - timedelta(days=30):
+                    close = _add_month(close, day=day)
+                close = _add_month(close, day=day)
+            else:
+                while close < last + timedelta(days=15):
+                    close = _add_month(close, day=day)
+            ready = close + timedelta(days=BILL_READY_DAYS)
+            count = 0
+            while _add_month(close, count, day) + timedelta(days=BILL_READY_DAYS) <= today:
+                count += 1
+            item.update(next_to=close.isoformat(), ready_on=ready.isoformat(), count=count, bill_day=day)
+        else:
+            ready = _add_month(last)
+            item.update(ready_on=ready.isoformat(), count=1 if ready <= today else 0)
+        item["status"] = "due" if ready <= today else "soon" if (ready - today).days <= 7 else "ok"
+        out.append(item)
+    return sorted(out, key=lambda i: (order[i["status"]], i["ready_on"] or "", i["account"]))
+
+
 def card_status(s: Session, acc: Account, last: ImportBatch | None) -> dict | None:
     """What the latest card statement asked for and how much has been paid since it closed."""
     if last is None or not last.preview:
@@ -155,7 +241,7 @@ def card_status(s: Session, acc: Account, last: ImportBatch | None) -> dict | No
     left = max(0, due - paid)
     if left == 0:
         state = "paid"
-    elif due_date and date.fromisoformat(due_date) < date.today():
+    elif due_date and date.fromisoformat(due_date) < _today():
         state = "overdue"
     elif paid and paid >= (sm.get("min_due") or due):
         state = "min_paid"
@@ -173,7 +259,6 @@ def health(s: Session, accounts: dict, bal: dict) -> list[dict]:
     by_acc: dict[int, list[ImportBatch]] = {}
     for b in batches:
         by_acc.setdefault(b.account_id, []).append(b)
-    today = date.today()
     for acc_id, bs in by_acc.items():
         name = labels[acc_id]
         covered_to, prev = None, None
@@ -189,9 +274,6 @@ def health(s: Session, accounts: dict, bal: dict) -> list[dict]:
                               "detail": f"Nothing imported between {covered_to:%d %b %Y} and {b.period_from:%d %b %Y}."})
             if b.period_to:
                 covered_to = max(covered_to, b.period_to) if covered_to else b.period_to
-        if covered_to and (today - covered_to).days > 35:
-            items.append({"level": "warn", "title": f"{name}: no recent statement",
-                          "detail": f"Last import ends {covered_to:%d %b %Y}."})
         failed = [c["label"] for b in bs for c in (b.checks or []) if c["status"] == "fail"]
         if failed:
             items.append({"level": "bad", "title": f"{name}: {len(failed)} failed check(s) in imports", "detail": ", ".join(sorted(set(failed)))})
@@ -223,6 +305,7 @@ def health(s: Session, accounts: dict, bal: dict) -> list[dict]:
                     items.append({"level": "ok", "title": f"{name}: balances agree",
                                   "detail": f"Ledger matches the statement total on {on:%d %b %Y}."})
     items += _unchecked(s, accounts, bal, by_acc, labels)
+    items += _reminders(s, accounts, by_acc, labels)
     pending = s.scalar(select(func.count()).select_from(Transaction).where(Transaction.status == "transfer_pending"))
     if pending:
         items.append({"level": "warn", "title": f"{pending} transfer(s) need an account",
@@ -259,6 +342,41 @@ def person_history(s: Session, account_id: int) -> list[dict]:
 
 
 SLACK_DAYS = 3  # a payment can leave the bank a day or two before the card statement shows it
+
+
+def _reminders(s: Session, accounts: dict, by_acc: dict, labels: dict) -> list[dict]:
+    """Statements you can download now, and card bills not paid off."""
+    from .money import fmt_inr
+    items = []
+    for i in statements_to_import(s, accounts):
+        if i["status"] != "due":
+            continue  # "never" is already reported as "no statements imported"
+        f = lambda k: f"{date.fromisoformat(i[k]):%d %b %Y}"  # noqa: E731
+        if i["next_to"]:
+            more = f" ({i['count']} bills are out by now)" if i["count"] > 1 else ""
+            items.append({"level": "warn", "title": f"{i['account']}: new bill ready to import",
+                          "detail": f"The bill for {f('next_from')} – {f('next_to')} should be out since {f('ready_on')}{more}. "
+                                    "Download it and import it."})
+        else:
+            items.append({"level": "warn", "title": f"{i['account']}: time for a new statement",
+                          "detail": f"Your latest statement ends {f('last_to')}. Download one from {f('next_from')} to today."})
+    for acc_id, bs in by_acc.items():
+        a = accounts.get(acc_id)
+        if not a or a.kind != "credit_card" or a.archived:
+            continue
+        last = max((b for b in bs if b.period_to), key=lambda b: (b.period_to, b.id), default=None)
+        c = card_status(s, a, last)
+        if not c or c["state"] == "paid":
+            continue
+        by = f", due {date.fromisoformat(c['due_date']):%d %b %Y}" if c["due_date"] else ""
+        if c["state"] == "min_paid":
+            items.append({"level": "warn", "title": f"{labels[acc_id]}: only the minimum paid",
+                          "detail": f"{fmt_inr(c['left'])} of the {fmt_inr(c['due'])} bill is still unpaid{by}. "
+                                    "Interest is charged on what's left."})
+        else:
+            items.append({"level": "bad", "title": f"{labels[acc_id]}: bill {'overdue' if c['state'] == 'overdue' else 'not paid'}",
+                          "detail": f"{fmt_inr(c['left'])} of the {fmt_inr(c['due'])} bill is still unpaid{by}."})
+    return items
 
 
 def _unchecked(s: Session, accounts: dict, bal: dict, by_acc: dict, labels: dict) -> list[dict]:
