@@ -320,3 +320,40 @@ def sbm_card_pdf(rows: list[tuple[date, str, int]], opening_due: int, period=("1
              (34, y - 34, "Purchase on 20th April 2022"), (252, y - 34, "Rs.2000"),
              (34, y - 48, "Total Amount Due"), (252, y - 48, "Rs.1342.62")]
     return make_pdf([page], size=(595, 842), password=password)
+
+
+def kotak_like(txns: list[tuple[str, str, int]], opening: int, acct: str = "0000001234",
+               period: tuple[str, str] = ("01/09/2026", "30/09/2026")) -> bytes:
+    """Kotak net-banking CSV: name/address and label/value details on top, a header with two
+    'Dr / Cr' columns (the amount's, then the balance's), a closing line and notes at the end.
+    txns: ("DD-MM-YYYY HH:MM:SS", description, signed paise)."""
+    def money(p: int) -> str:
+        r, ps = divmod(abs(p), 100)
+        s = str(r)
+        if len(s) > 3:  # Indian grouping, as Kotak prints it
+            head, tail = s[:-3], s[-3:]
+            head = ",".join([head[max(0, i - 2):i] for i in range(len(head), 0, -2)][::-1])
+            s = f"{head},{tail}"
+        return f"{s}.{ps:02d}"
+
+    lines = [
+        ",,,Account Statement",
+        "Test Person",
+        "C-O: Test Parent,,,,Cust. Reln. No.,00000001",
+        "1 Test Street,,,,Account No.," + acct,
+        "Test Town,,,,Period,From " + period[0] + " To " + period[1],
+        "TEST STATE,,,,Currency,INR",
+        "INDIA,,,,Branch,TEST BRANCH",
+        ",,,,IFSC,KKBK0000001",
+        "",
+        "Sl. No.,Transaction Date,Value Date,Description,Chq /Ref No.,Amount,Dr / Cr,Balance,Dr / Cr",
+    ]
+    bal = opening
+    for i, (when, desc, amt) in enumerate(txns, 1):
+        bal += amt
+        last = i == len(txns)
+        lines.append(",".join([str(i), when, when[:10], f'"{desc}"', f"UPI-{i:012d}", f'"{money(amt)}"',
+                               "CR" if amt > 0 else "DR", f'"{money(bal)}"'] + ([] if last else ["CR"])))
+    lines += [f'"Closing Balance as on {period[1]} INR {money(bal)}"', "", "Important Note:",
+              "The transaction date refers to the date & time when the transactions have been posted in the system."]
+    return "\r\n".join(lines).encode()

@@ -60,6 +60,7 @@ Start from the closest built-in:
 - `sbi_savings_email_xlsx.json`: table, wrapped descriptions, a summary block, a type-code split.
 - `slice_savings_xlsx.json`: table, label/value meta.
 - `slice_credit_card_pdf.json`: lines mode, sections, a pairs summary, year-less dates, an avatar `ignore`.
+- `kotak_savings_csv.json`: CSV, one amount plus a Dr/Cr column, two columns with the same name (`#1`).
 - `axis_credit_card_pdf.json`: table PDF, password-protected, a Debit/Credit column, a summary with each value below its label (`"style": "below"`, meta `{"below": ...}`), `stop_at` before a second table.
 
 ### 3. Write the spec
@@ -82,7 +83,7 @@ Points that are easy to get wrong:
   - Credit card: a purchase or fee is negative, and a payment or refund is positive.
   - Use `invert_sign` if the file shows purchases as positive numbers.
   - With `amount_drcr_suffix`, an amount without a suffix counts as money in.
-- **Header names** must match after lower-casing and collapsing whitespace. List every column in `header`, including ignored ones, so detection is specific. Every `columns` value must be in `header`.
+- **Header names** must match after lower-casing and collapsing whitespace. List every column in `header`, including ignored ones, so detection is specific. Every `columns` value must be in `header`. When two columns share a name, list it once in `header` and add `#1`/`#2` in `columns` (see `kotak_savings_csv.json`).
 - **Dates**: `date_formats` are `strptime` patterns tried in order. `'` and `’` are treated the same. A trailing time is dropped. For a period or due date with no year (`13 OCT - 12 NOV`, `Due on 28 Nov`), the year comes from the transactions.
 - **Meta**: `account_number` gives `account_last4`, which is checked against the account. `period` gives `period_from`/`period_to`. `due_date` is for cards. Use `{"pattern": "...(?P<value>...)..."}` when there's no label, for example a masked card number line, and `{"below": "Label"}` when the value is printed under the label.
 - **Summary**: prefer what the statement itself prints. For cards, use `"style": "pairs"` (value beside the label) or `"style": "below"` (value under it) with:

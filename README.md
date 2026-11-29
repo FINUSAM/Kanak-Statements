@@ -76,7 +76,7 @@ The tests build their own fake statements in `tests/fakes.py`. No real statement
    - Your manual choices are never overwritten.
 6. **Undo.** Any import can be undone in full.
 
-Built-in formats: SBI savings (e-mail XLSX statement), slice savings (XLSX), slice credit card (PDF), Axis credit card (PDF) and SBM ZET credit card (PDF). For card statements, the dashboard shows the amount due, the due date and how much has been paid since.
+Built-in formats: SBI savings (e-mail XLSX statement), slice savings (XLSX), slice credit card (PDF), Kotak savings (CSV), Axis credit card (PDF) and SBM ZET credit card (PDF). For card statements, the dashboard shows the amount due, the due date and how much has been paid since.
 
 ## Adding a bank or card
 

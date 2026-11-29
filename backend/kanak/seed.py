@@ -1,7 +1,8 @@
 """Default chart of accounts, payee templates and rules.
 
 Runs once on an empty database. Built-in statement formats are re-synced from
-kanak/formats/builtin/*.json on every start (see formats.sync_builtin_formats).
+kanak/formats/builtin/*.json on every start (see formats.sync_builtin_formats), and new built-in
+payee templates are added on start (sync_builtin_templates).
 """
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -65,6 +66,10 @@ DEFAULT_TEMPLATES = [
     ("Fund / account transfer", r"^(?:Fund|Account) Transfer-(?:Credit|Debit)-REF (?P<ref>\d+)-(?P<payee>[^-]+)", None,
      "Fund Transfer-Credit-REF 123456789012-bank name-..."),
     ("Card POS", r"^POS\s+\S+\s+(?P<payee>.+)$", None, "POS 4xxxxx1234 SHOP NAME"),
+    # Kotak: name first, then the payer's bank code (sometimes missing), then the reference; no UPI ID
+    ("UPI (Kotak style)", r"^(?:REV-)?UPI/(?!(?:DR|CR)/)(?P<payee>[^/\d][^/]*)/(?:(?P<bank>[A-Z]{4})/)?(?P<ref>\d{9,})(?:/|$)", None,
+     "UPI/SHOP NAME/SBIN/123456789012/Payment from"),
+    ("Interest paid (Kotak)", r"^Int\.Pd:", "Interest", "Int.Pd:0000001234:01-04-2026 to 30-06-2026"),
 ]
 
 # Rules reference accounts by path; resolved at seed time.
@@ -152,6 +157,21 @@ def seed_defaults(s: Session) -> None:
             act["account_id"] = None
         s.add(Rule(name=name, priority=(i + 1) * 10, match=match, conditions=conds, action=act))
     s.commit()
+
+
+def sync_builtin_templates(s: Session) -> None:
+    """Add built-in payee templates that came with a newer Kanak to an existing database.
+
+    Matched by name; a template the user already has (even if they edited it) is left alone."""
+    have = set(s.scalars(select(PayeeTemplate.name).where(PayeeTemplate.builtin.is_(True))))
+    added = False
+    for i, (name, pattern, override, example) in enumerate(DEFAULT_TEMPLATES):
+        if name not in have:
+            s.add(PayeeTemplate(name=name, pattern=pattern, payee_override=override, example=example,
+                                priority=(i + 1) * 10, builtin=True))
+            added = True
+    if added:
+        s.commit()
 
 
 def system_account(s: Session, name: str) -> Account:

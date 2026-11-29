@@ -1,0 +1,28 @@
+{
+  "key": "kotak_savings_csv",
+  "version": 1,
+  "name": "Kotak · Savings (CSV)",
+  "bank": "Kotak Mahindra Bank",
+  "account_kind": "bank",
+  "notes": "CSV download from net banking. Account details as label/value pairs on top, then one row per transaction with a single amount and a Dr/Cr column; a second Dr/Cr column belongs to the balance. Dates carry a time. Ends with a 'Closing Balance as on' line and notes. No totals are printed, so the running balance is the check.",
+  "detect": {"text_any": ["Kotak Mahindra Bank", "KKBK0"]},
+  "header": ["Sl. No.", "Transaction Date", "Value Date", "Description", "Chq /Ref No.", "Amount", "Dr / Cr", "Balance"],
+  "columns": {
+    "date": "Transaction Date",
+    "description": "Description",
+    "ref": "Chq /Ref No.",
+    "amount": "Amount",
+    "drcr": "Dr / Cr#1",
+    "balance": "Balance"
+  },
+  "amount_style": "amount_drcr_column",
+  "date_formats": ["%d-%m-%Y", "%d/%m/%Y"],
+  "stop_at": ["Closing Balance as on", "Important Note"],
+  "description": {"join_lines": "space", "strip": ["\\(Value Date: [^)]*\\)\\s*$"]},
+  "meta": {
+    "account_number": "Account No.",
+    "period": "Period"
+  },
+  "summary": {},
+  "dedupe": ["date", "amount", "balance"]
+}

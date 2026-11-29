@@ -1,5 +1,6 @@
 """Statement formats: built-in JSON recipes plus user-made custom ones."""
 import json
+import re
 from pathlib import Path
 
 from sqlalchemy import select
@@ -89,6 +90,6 @@ def validate_spec(spec: dict) -> list[str]:
         errors.append("This amount style needs an amount column and a Dr/Cr column")
     header = [h.strip().lower() for h in spec.get("header", [])]
     for key, name in cols.items():
-        if name and name.strip().lower() not in header:
+        if name and re.sub(r"#\d+$", "", name.strip().lower()) not in header:
             errors.append(f"Column '{name}' (for {key}) is not in the header list")
     return errors

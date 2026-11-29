@@ -16,7 +16,8 @@ A format spec looks like:
   "dedupe": ["ref"] | ["date", "amount", "balance"],
   "detect": {"text_any": ["State Bank of India"]}
 }
-Columns are found by header NAME, so a bank reordering columns does not break anything.
+Columns are found by header NAME, so a bank reordering columns does not break anything. When two
+columns share a name, add "#1" / "#2" to the name in `columns` to pick the first or second one.
 
 PDFs are read as lines of text with x positions (see readers._read_pdf). Two ways to parse them:
 - table PDFs (the default): the same spec as above. Each text run is put under the header column it
@@ -83,6 +84,11 @@ def _runs(cells: list[str], want: list[str]) -> dict | None:
     return out
 
 
+def _base(name: str) -> str:
+    """A header name without its "#2" occurrence suffix."""
+    return re.sub(r"#\d+$", "", name)
+
+
 def find_header(sheets: list[Sheet], header: list[str], max_scan: int = 80) -> HeaderHit | None:
     want = [norm(h) for h in header if norm(h)]
     if not want:
@@ -90,8 +96,14 @@ def find_header(sheets: list[Sheet], header: list[str], max_scan: int = 80) -> H
     for si, sh in enumerate(sheets):
         for ri, row in enumerate(sh.rows[: max_scan if sh.xs is None else 400]):  # PDF: header may be on page 2
             cells = [norm(c) for c in row]
-            if all(w in cells for w in want):
-                return HeaderHit(si, ri, {c: i for i, c in enumerate(cells) if c})
+            if all(_base(w) in cells for w in want):
+                col, seen = {}, {}
+                for i, c in enumerate(cells):
+                    if c:
+                        col[c] = i  # a repeated name means its last column, as before
+                        seen[c] = seen.get(c, 0) + 1
+                        col[f"{c}#{seen[c]}"] = i  # "Dr / Cr#1": the first of two columns with that name
+                return HeaderHit(si, ri, col)
             if sh.xs is not None:
                 runs = _runs(cells, want)
                 if runs:

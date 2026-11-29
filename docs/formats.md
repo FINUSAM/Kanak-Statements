@@ -124,7 +124,7 @@ All fields go in one JSON object.
 | Field | What it does |
 |---|---|
 | `header` | List of column names that must **all** appear in one row. That row is the header. Matching ignores upper/lower case and extra spaces. In PDFs, a name may be split over a few pieces of text. |
-| `columns` | Maps each field to a header name. The fields are `date` (required), `description`, `ref`, `debit`, `credit`, `amount`, `drcr` and `balance`. |
+| `columns` | Maps each field to a header name. The fields are `date` (required), `description`, `ref`, `debit`, `credit`, `amount`, `drcr` and `balance`. When two columns have the same name (Kotak has two *Dr / Cr* columns), add `#1` or `#2` to pick the first or second, for example `"drcr": "Dr / Cr#1"`. |
 | `amount_style` | `debit_credit`, `signed`, `amount_drcr_column` or `amount_drcr_suffix` (see the table above). |
 | `invert_sign` | `true` flips every amount. Use it when money out is shown as positive. |
 | `date_formats` | Python date patterns, tried in order. `%d` = day, `%m` = month number, `%b` = Jan/Feb, `%B` = January, `%y` = 26, `%Y` = 2026. For example, `"%d/%m/%Y"` or `"%d %b '%y"`. |
