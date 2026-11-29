@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { del, get, notifyChanged, patch, post, Txn } from "../api";
 import { AccountMultiSelect, AccountSelect, Drawer, ErrorBox, StatusPill, useAccounts, useAsync, useFitToWindow } from "../components/common";
@@ -104,8 +104,8 @@ export default function Transactions() {
     setParams(p);
   }
 
-  function query(offset: number) {
-    const p = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
+  function query(offset: number, limit = PAGE) {
+    const p = new URLSearchParams({ limit: String(limit), offset: String(offset) });
     if (status) p.set("status", status);
     if (accountIds.length) p.set("accounts", accountIds.join(","));
     if (leftOut.length) p.set("exclude_accounts", leftOut.join(","));
@@ -120,9 +120,28 @@ export default function Transactions() {
     return get<{ total: number; money_in: number; money_out: number; items: Txn[] }>(`/transactions?${p}`);
   }
 
+  // After an edit the list reloads as many rows as you had loaded ("Load more"), so the place you were
+  // working in stays put. A different filter starts again from the first page.
+  const loaded = useRef(PAGE);
+  const lastFilter = useRef<string | null>(null);
   useEffect(() => {
-    query(0).then((r) => { setItems(r.items); setTotal(r.total); setSums({ in: r.money_in, out: r.money_out }); setError(null); })
-      .catch((e) => setError(e.message));
+    const key = params.toString();
+    const want = key === lastFilter.current ? Math.max(PAGE, loaded.current) : PAGE;
+    lastFilter.current = key;
+    let alive = true;
+    (async () => {
+      const first = await query(0, Math.min(want, 500));  // the server sends at most 500 at a time
+      let rows = first.items;
+      while (rows.length < want && rows.length < first.total) {
+        const r = await query(rows.length, Math.min(want - rows.length, 500));
+        if (!r.items.length) break;
+        rows = [...rows, ...r.items];
+      }
+      if (!alive) return;
+      loaded.current = rows.length;
+      setItems(rows); setTotal(first.total); setSums({ in: first.money_in, out: first.money_out }); setError(null);
+    })().catch((e) => alive && setError(e.message));
+    return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params, tick]);
   // the boxes follow the address bar (back button, Clear all)
@@ -141,7 +160,7 @@ export default function Transactions() {
     return () => window.removeEventListener("kanak:reload", on);
   }, []);
   const tableRef = useFitToWindow<HTMLDivElement>(status);
-  const more = () => query(items.length).then((r) => setItems([...items, ...r.items]));
+  const more = () => query(items.length).then((r) => { const rows = [...items, ...r.items]; loaded.current = rows.length; setItems(rows); });
 
   async function quickSet(t: Txn, accountId: number | null) {
     if (!accountId) return;
