@@ -61,7 +61,13 @@ export default function Transactions() {
   }
 
   function query(offset: number, limit = PAGE) {
-    const p = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    const p = filterArgs();
+    p.set("limit", String(limit));
+    p.set("offset", String(offset));
+    return get<{ total: number; money_in: number; money_out: number; items: Txn[] }>(`/transactions?${p}`);
+  }
+  function filterArgs() {
+    const p = new URLSearchParams();
     if (status) p.set("status", status);
     if (accountIds.length) p.set("accounts", accountIds.join(","));
     if (leftOut.length) p.set("exclude_accounts", leftOut.join(","));
@@ -73,7 +79,28 @@ export default function Transactions() {
     if (params.get("max")) p.set("max_amount", params.get("max")!);
     if (batch) p.set("batch_id", batch);
     if (params.get("q")) p.set("q", params.get("q")!);
-    return get<{ total: number; money_in: number; money_out: number; items: Txn[] }>(`/transactions?${p}`);
+    return p;
+  }
+
+  // Ticked rows, for categorizing many at once. A different filter or tab starts a fresh selection.
+  const [sel, setSel] = useState<Set<number>>(new Set());
+  const lastTick = useRef<number | null>(null);
+  const filterKey = [...FILTER_KEYS, "status"].map((k) => params.get(k) ?? "").join("|");
+  useEffect(() => { setSel(new Set()); lastTick.current = null; }, [filterKey]);
+  const allShown = items.length > 0 && items.every((t) => sel.has(t.id));
+  function tickRow(i: number, range: boolean) {
+    const on = !sel.has(items[i].id);
+    const [a, b] = range && lastTick.current !== null && lastTick.current < items.length
+      ? [Math.min(lastTick.current, i), Math.max(lastTick.current, i)] : [i, i];
+    const next = new Set(sel);
+    for (let k = a; k <= b; k++) on ? next.add(items[k].id) : next.delete(items[k].id);
+    lastTick.current = i;
+    setSel(next);
+  }
+  async function selectAllMatching() {
+    const p = filterArgs();
+    p.set("ids_only", "true");
+    try { setSel(new Set((await get<{ ids: number[] }>(`/transactions?${p}`)).ids)); } catch (e: any) { setError(e.message); }
   }
 
   // After an edit the list reloads as many rows as you had loaded ("Load more"), so the place you were
@@ -163,15 +190,21 @@ export default function Transactions() {
       </div>
       <ErrorBox error={error} />
       <TransferBanners onChange={refresh} tick={tick} />
+      {sel.size > 0 && <BulkBar ids={sel} items={items} total={total} allShown={allShown} onSelectAll={selectAllMatching}
+        onClear={() => setSel(new Set())} onDone={() => { setSel(new Set()); refresh(); }} />}
 
       <div className="grid" style={{ gridTemplateColumns: status === "review" ? "360px 1fr" : "1fr", alignItems: "start" }}>
         {status === "review" && <ReviewGroups onChange={refresh} tick={tick} />}
         <div className="card fit-scroll" style={{ padding: "0 6px 6px" }} ref={tableRef}>
           {items.length === 0 ? <div className="empty">Nothing here.</div> : (
             <table className="sticky-head">
-              <thead><tr><th>Date</th><th>Account</th><th>Payee</th><th>Category</th><th className="num">Amount</th></tr></thead>
+              <thead><tr><th className="pick">
+                <input type="checkbox" checked={allShown} title={allShown ? "Untick all" : "Tick every row shown"}
+                  ref={(el) => { if (el) el.indeterminate = sel.size > 0 && !allShown; }}
+                  onChange={() => { setSel(allShown ? new Set() : new Set(items.map((t) => t.id))); lastTick.current = null; }} />
+              </th><th>Date</th><th>Account</th><th>Payee</th><th>Category</th><th className="num">Amount</th></tr></thead>
               <tbody>
-                {items.map((t) => {
+                {items.map((t, i) => {
                   const view = t.seen_from;
                   // A manual entry has no statement account: show it from the account the money left (or came into)
                   const own = !view && t.is_manual ? sides(t.lines, kindOf) : null;
@@ -181,7 +214,11 @@ export default function Transactions() {
                   const open_ = !view && (t.status === "uncategorized" || t.status === "transfer_pending");
                   const amount = view ? view.amount : own?.main ? own.main.amount : t.amount;
                   return (
-                    <tr key={t.id} className="click" onClick={() => setOpen(t)}>
+                    <tr key={t.id} className={`click${sel.has(t.id) ? " picked" : ""}`} onClick={() => setOpen(t)}>
+                      <td className="pick" title="Tick (Shift-click ticks every row in between)"
+                        onClick={(e) => { e.stopPropagation(); tickRow(i, e.shiftKey); }}>
+                        <input type="checkbox" checked={sel.has(t.id)} readOnly tabIndex={-1} />
+                      </td>
                       <td style={{ whiteSpace: "nowrap" }}>{fdate(t.date, true)}</td>
                       <td className="small"><AccountName path={view ? view.account : own?.main ? own.main.account : t.account} />
                         {(view || own) && <div className="mut" style={{ fontSize: 11, whiteSpace: "nowrap" }}>{view?.from ? `from ${view.from.split(" › ").pop()}` : "manual entry"}</div>}</td>
@@ -218,6 +255,60 @@ export default function Transactions() {
         </Drawer>
       )}
     </>
+  );
+}
+
+/** Shown while rows are ticked: put them all in one category (or transfer them to one account) at once. */
+function BulkBar({ ids, items, total, allShown, onSelectAll, onClear, onDone }: {
+  ids: Set<number>; items: Txn[]; total: number; allShown: boolean;
+  onSelectAll: () => void; onClear: () => void; onDone: () => void;
+}) {
+  const [acc, setAcc] = useState<number | null>(null);
+  const [remember, setRemember] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [skipped, setSkipped] = useState(0);
+  const n = ids.size;
+  // what the server will leave alone (a manual entry has no statement side, a matched transfer is already
+  // done) and how many splits would be flattened, counted over every ticked row, loaded on the page or not
+  const [check, setCheck] = useState<{ left_alone: number; splits: number } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const t = window.setTimeout(() => post<{ left_alone: number; splits: number }>("/transactions/categorize/preview", { ids: [...ids] })
+      .then((r) => alive && setCheck(r)).catch(() => {}), 250);
+    return () => { alive = false; window.clearTimeout(t); };
+  }, [ids]);
+  const leftAlone = check?.left_alone ?? 0, splits = check?.splits ?? 0;
+  const hidden = n - items.filter((t) => ids.has(t.id)).length;  // ticked with "tick all" but not loaded on the page
+
+  async function apply() {
+    if (!acc) return;
+    setBusy(true); setErr(null);
+    try {
+      const r = await post<{ updated: number; skipped: number }>("/transactions/categorize", { ids: [...ids], account_id: acc, remember });
+      if (r.skipped) { setSkipped(r.skipped); window.setTimeout(onDone, 2500); } else onDone();
+    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="banner bulk">
+      <b>{n} ticked</b>
+      {allShown && total > n && <button className="linkish" onClick={onSelectAll}>Tick all {total} that match the filters</button>}
+      <span className="mut">Categorize as</span>
+      <AccountSelect value={acc} onChange={setAcc} placeholder="Choose category or account…" style={{ width: 260 }} />
+      <label className="small" title="Adds a rule for each payee, so their future rows are categorized the same way">
+        <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Also make a rule for each payee</label>
+      <button className="btn pri sm" disabled={!acc || busy} onClick={apply}>{busy ? "Saving…" : `Categorize ${n}`}</button>
+      <button className="btn sm" onClick={onClear}>Untick all</button>
+      {(splits > 0 || leftAlone > 0 || hidden > 0 || skipped > 0 || err) && <div className="small" style={{ flexBasis: "100%" }}>
+        {skipped > 0 ? <span>Done. {skipped} left as they were (manual entries, matched transfers, or already in that account).</span> : <>
+          {splits > 0 && <span>{splits} {splits === 1 ? "is a split" : "are splits"} and will become a single category. </span>}
+          {leftAlone > 0 && <span className="mut">{leftAlone} manual entr{leftAlone === 1 ? "y" : "ies"} or matched transfer{leftAlone === 1 ? "" : "s"} will be left as they are. </span>}
+          {hidden > 0 && <span className="mut">{hidden} of them {hidden === 1 ? "is" : "are"} further down the list. </span>}
+        </>}
+        {err && <span className="neg">{err}</span>}
+      </div>}
+    </div>
   );
 }
 

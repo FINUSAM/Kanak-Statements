@@ -70,11 +70,13 @@ def list_txns(account_id: int | None = None, accounts: str | None = None, exclud
               q: str | None = None, payee_id: int | None = None, category_id: int | None = None,
               categories: str | None = None, direction: str | None = None,
               min_amount: float | None = None, max_amount: float | None = None,
-              batch_id: int | None = None, limit: int = 100, offset: int = 0, s: Session = Depends(get_session)):
+              batch_id: int | None = None, limit: int = 100, offset: int = 0, ids_only: bool = False,
+              s: Session = Depends(get_session)):
     """`accounts` (comma-separated ids, groups include everything under them) shows entries touching any of
     them, seen from their side. `direction` and the amount limits use that same amount: what went into or
     out of the chosen accounts, or with none chosen, the statement amount (manual entries: the money
-    account's side). `exclude_accounts` hides every entry that touches any of those (and what is under them)."""
+    account's side). `exclude_accounts` hides every entry that touches any of those (and what is under them).
+    `ids_only` returns just the ids of every match (no paging), to select them all at once."""
     query = select(Transaction).options(selectinload(Transaction.lines), selectinload(Transaction.payee))
     if batch_id:
         query = query.where(Transaction.batch_id == batch_id)
@@ -142,6 +144,8 @@ def list_txns(account_id: int | None = None, accounts: str | None = None, exclud
     total, money_in, money_out = s.execute(select(
         func.count(), func.coalesce(func.sum(case((sums.c.amt > 0, sums.c.amt))), 0),
         func.coalesce(func.sum(case((sums.c.amt < 0, sums.c.amt))), 0))).one()
+    if ids_only:
+        return {"total": total, "ids": list(s.scalars(query.with_only_columns(Transaction.id).order_by(None)))}
     rows = s.scalars(query.order_by(Transaction.date.desc(), Transaction.seq.desc(), Transaction.id.desc())
                      .limit(min(limit, 500)).offset(offset))
     paths, names = account_paths(s), _rule_names(s)
@@ -295,12 +299,28 @@ class BulkIn(BaseModel):
     remember: bool = False
 
 
+class IdsIn(BaseModel):
+    ids: list[int]
+
+
+@router.post("/transactions/categorize/preview")
+def bulk_categorize_preview(body: IdsIn, s: Session = Depends(get_session)):
+    """What categorizing these at once would do, before doing it: how many change, how many are left as they
+    are (manual entries and matched transfers), and how many are splits that would become one category."""
+    rows = list(s.scalars(select(Transaction).options(selectinload(Transaction.lines)).where(Transaction.id.in_(body.ids))))
+    alone = [t for t in rows if t.status == "linked" or not t.source_account_id]
+    splits = [t for t in rows if t not in alone and sum(1 for l in t.lines if not l.is_source) > 1]
+    return {"count": len(rows), "left_alone": len(alone), "splits": len(splits)}
+
+
 @router.post("/transactions/categorize")
 def bulk_categorize(body: BulkIn, response: Response, s: Session = Depends(get_session)):
     with activity.tracked(s, response, "Categorized") as _t:
-        done, payees_seen = 0, set()
+        done, skipped, payees_seen = 0, 0, set()
         for t in s.scalars(select(Transaction).where(Transaction.id.in_(body.ids))):
+            # a matched transfer, a manual entry (no statement side) or "move it to its own account" is left alone
             if t.status == "linked" or not t.source_account_id or t.source_account_id == body.account_id:
+                skipped += 1
                 continue
             ledger.set_lines(s, t, [(body.account_id, -t.source_amount)], by="manual")
             done += 1
@@ -310,7 +330,7 @@ def bulk_categorize(body: BulkIn, response: Response, s: Session = Depends(get_s
         if body.remember:
             _t.title = "Categorized + rule added"
         s.commit()
-        return {"updated": done, "rules_created": len(payees_seen)}
+        return {"updated": done, "skipped": skipped, "rules_created": len(payees_seen)}
 
 
 @router.get("/review/groups")

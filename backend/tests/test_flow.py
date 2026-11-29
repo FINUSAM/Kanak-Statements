@@ -193,7 +193,7 @@ def test_review_groups_bulk_and_rules(client):
     assert tea["count"] == 2
     eat = acct_id(client, "Expenses › Food › Eating out")
     r = client.post("/api/transactions/categorize", json={"ids": tea["ids"], "account_id": eat, "remember": True}).json()
-    assert r == {"updated": 2, "rules_created": 1}
+    assert r == {"updated": 2, "skipped": 0, "rules_created": 1}
     # Rule tester sees both
     t = client.post("/api/rules/test", json={"match": "all", "conditions": [{"field": "payee", "op": "equals", "value": "Tea Stal"}]}).json()
     assert t["count"] == 2
@@ -205,6 +205,25 @@ def test_review_groups_bulk_and_rules(client):
     client.post("/api/rules/apply")
     dash = client.get("/api/dashboard", params={"month": "2026-08"}).json()
     assert dash["income"] == 5000000 + 1200
+
+
+def test_tick_all_matching_and_categorize_at_once(client):
+    sbi = new_account(client, "Assets › Bank accounts", "SBI")
+    run_import(client, sbi_like(AUG, OPENING), sbi)
+    eat = acct_id(client, "Expenses › Food › Eating out")
+    # every match's id, past the first page, for "tick all that match"
+    page = client.get("/api/transactions", params={"status": "review", "limit": 1}).json()
+    every = client.get("/api/transactions", params={"status": "review", "ids_only": True}).json()
+    assert every["total"] == page["total"] > 1 and len(every["ids"]) == page["total"]
+    # a manual entry among them is left as it is, and said so
+    cash = new_account(client, "Assets › Cash & wallets", "Pocket", kind="cash")
+    m = client.post("/api/transactions", json={"date": "2026-08-03", "description": "Snack",
+                                                "lines": [{"account_id": cash, "amount": -500}, {"account_id": eat, "amount": 500}]}).json()
+    pre = client.post("/api/transactions/categorize/preview", json={"ids": every["ids"] + [m["id"]]}).json()
+    assert pre == {"count": page["total"] + 1, "left_alone": 1, "splits": 0}
+    r = client.post("/api/transactions/categorize", json={"ids": every["ids"] + [m["id"]], "account_id": eat}).json()
+    assert r == {"updated": page["total"], "skipped": 1, "rules_created": 0}
+    assert client.get("/api/transactions", params={"status": "review", "ids_only": True}).json() == {"total": 0, "ids": []}
 
 
 def test_custom_format_via_wizard(client):
