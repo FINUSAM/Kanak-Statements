@@ -1,87 +1,193 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { AccountNode, del, get, invalidateAccounts, patch } from "../api";
+import { AccountNode, del, get, invalidateAccounts, patch, RootType } from "../api";
 import { AccountSelect, ErrorBox, Modal, useAsync } from "../components/common";
 import { CreateAccountModal } from "../components/CreateAccount";
-import { inr, KIND_LABEL, monthOptions, rupees, toPaise } from "../format";
+import { inr, monthOptions, rupees, toPaise } from "../format";
+
+const STORE = "kanak.accounts.view";
+
+function loadView(): { closed: number[] | null; quiet: boolean } {
+  try {
+    const v = JSON.parse(localStorage.getItem(STORE) ?? "null");
+    if (v && typeof v === "object") return { closed: Array.isArray(v.closed) ? v.closed : null, quiet: v.quiet !== false };
+  } catch { /* private window or blocked storage: use the defaults */ }
+  return { closed: null, quiet: true };
+}
+
+function saveView(closed: Set<number>, quiet: boolean) {
+  try { localStorage.setItem(STORE, JSON.stringify({ closed: [...closed], quiet })); } catch { /* not saved, still works */ }
+}
+
+const leaves = (n: AccountNode): number => (n.is_group ? n.children.reduce((s, c) => s + leaves(c), 0) : 1);
+/** Nothing in it, nothing this month and no statements: hidden while "Hide unused" is on. */
+const quietLeaf = (n: AccountNode) => !n.is_group && !n.balance && !n.activity && !n.imported_to;
 
 export default function Accounts() {
   const months = monthOptions();
   const [month, setMonth] = useState(months[0].value);
   const [archived, setArchived] = useState(false);
   const { data: tree, error, reload } = useAsync(() => get<AccountNode[]>(`/accounts?month=${month}&include_archived=${archived}`), [month, archived]);
-  const [closed, setClosed] = useState<Set<number>>(new Set());
+  const saved = useMemo(loadView, []);
+  const [closed, setClosed] = useState<Set<number> | null>(saved.closed ? new Set(saved.closed) : null);
+  const [quiet, setQuiet] = useState(saved.quiet);
+  const [q, setQ] = useState("");
+  const [help, setHelp] = useState(false);
   const [creating, setCreating] = useState<{ parent: number } | null>(null);
   const [editing, setEditing] = useState<AccountNode | null>(null);
   const navigate = useNavigate();
   const txnsOf = (id: number) => `/transactions?account=${id}`;  // all time: the balance column is all time too
+  const monthLabel = months.find((m) => m.value === month)?.label ?? month;
+
+  // First visit: big groups (People, the larger expense groups) start folded so the page fits on screen
+  const shut = useMemo(() => {
+    if (closed) return closed;
+    const s = new Set<number>();
+    const walk = (ns: AccountNode[], depth: number) => ns.forEach((n) => {
+      if (n.is_group && depth > 0 && leaves(n) > 8) s.add(n.id);
+      if (n.is_group) walk(n.children, depth + 1);
+    });
+    if (tree) walk(tree, 0);
+    return s;
+  }, [closed, tree]);
+  const setShut = (s: Set<number>) => { setClosed(s); saveView(s, quiet); };
+  const toggleQuiet = (v: boolean) => { setQuiet(v); saveView(shut, v); };
 
   const refresh = () => { invalidateAccounts(); reload(); };
-  const toggle = (id: number) => setClosed((c) => { const n = new Set(c); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const toggle = (id: number) => { const n = new Set(shut); n.has(id) ? n.delete(id) : n.add(id); setShut(n); };
 
-  const rows: JSX.Element[] = [];
-  const walk = (nodes: AccountNode[], depth: number) => {
-    for (const n of nodes) {
-      const isClosed = closed.has(n.id);
-      const cls = n.parent_id === null ? "root grp" : n.is_group ? "grp" : "";
-      rows.push(
-        <tr key={n.id} className={n.is_group ? cls : "click"} title={n.is_group ? undefined : "Show this account's transactions"}
-          onClick={() => (n.is_group ? toggle(n.id) : navigate(txnsOf(n.id)))}>
-          <td style={{ paddingLeft: 10 + depth * 22 }}>
-            <span className={`car${isClosed ? " closed" : ""}`}>{n.is_group ? "▾" : ""}</span>
-            {n.is_group ? n.name : <Link to={txnsOf(n.id)} onClick={(e) => e.stopPropagation()} style={{ color: "inherit" }}>{n.name}</Link>}
-            {n.last4 && <span className="mut"> ••{n.last4}</span>}
-            {n.archived && <span className="pill" style={{ marginLeft: 6 }}>archived</span>}
-            {n.is_group && n.children.length === 0 && <span className="mut small"> (empty)</span>}
-          </td>
-          <td>{n.parent_id === null ? <span className="small mut">fixed type</span> : n.is_group ? <span className="small mut">Group</span> : <span className="pill">{KIND_LABEL[n.kind] ?? n.kind}</span>}</td>
-          <td className="num">{n.root_type === "income" || n.root_type === "expense" ? amt(n.activity) : <span className="mut">{n.activity ? amt(n.activity) : "—"}</span>}</td>
-          <td className="num">{n.root_type === "income" || n.root_type === "expense" ? <span className="mut">—</span> : <Balance n={n} />}</td>
-          <td className="num" onClick={(e) => e.stopPropagation()}>
-            <span className="rowact">
-              {n.is_group && <button className="btn sm" onClick={() => setCreating({ parent: n.id })}>+ Add</button>}{" "}
-              {!(n.system && n.parent_id === null) && !n.system && <button className="btn sm" onClick={() => setEditing(n)}>Edit</button>}
-            </span>
-          </td>
-        </tr>,
-      );
-      if (n.is_group && !isClosed) walk(n.children, depth + 1);
-    }
+  const needle = q.trim().toLowerCase();
+  const matches = (n: AccountNode): boolean => (n.is_group ? n.children.some(matches) : n.name.toLowerCase().includes(needle));
+  const shown = (n: AccountNode): boolean =>
+    needle ? matches(n) : n.parent_id === null || (n.is_group ? n.children.length === 0 || n.children.some(shown) : !(quiet && quietLeaf(n)));
+  let hidden = 0;
+  const countHidden = (ns: AccountNode[]) => ns.forEach((n) => { if (n.is_group) countHidden(n.children); else if (quietLeaf(n)) hidden++; });
+  if (tree) countHidden(tree);
+  let found = 0;
+
+  /** Rows of one side. `flip` shows what you owe and what you earned as positive (the right-hand side). */
+  const rowsOf = (roots: AccountNode[], mode: "sheet" | "flow", flip: boolean) => {
+    const rows: JSX.Element[] = [];
+    const sign = (v: number, n: AccountNode) => (flip && n.root_type === "liability" ? -v : v);
+    const walk = (nodes: AccountNode[], depth: number) => {
+      for (const n of nodes) {
+        if (!shown(n)) continue;
+        const isClosed = !needle && shut.has(n.id);
+        const cls = n.parent_id === null ? "root grp" : n.is_group ? "grp" : "click";
+        const count = n.is_group ? leaves(n) : 0;
+        if (!n.is_group) found++;
+        rows.push(
+          <tr key={n.id} className={cls} title={n.is_group ? undefined : "Show this account's transactions"}
+            onClick={() => (n.is_group ? toggle(n.id) : navigate(txnsOf(n.id)))}>
+            <td style={{ paddingLeft: 8 + depth * 16 }}>
+              <span className={`car${isClosed ? " closed" : ""}`}>{n.is_group ? "▾" : ""}</span>
+              {n.is_group ? n.name : <Link to={txnsOf(n.id)} onClick={(e) => e.stopPropagation()} style={{ color: "inherit" }}>{n.name}</Link>}
+              {n.last4 && <span className="mut"> ••{n.last4}</span>}
+              {n.archived && <span className="pill" style={{ marginLeft: 6 }}>archived</span>}
+              {n.is_group && count === 0 && <span className="mut small"> (empty)</span>}
+              {n.is_group && isClosed && count > 0 && <span className="mut small" style={{ fontWeight: 400 }}> · {count}</span>}
+            </td>
+            {mode === "sheet" && <td className="num mut">{n.activity ? inr(sign(n.activity, n)) : "—"}</td>}
+            <td className="num">{mode === "flow" ? amt(n.activity) : <Balance n={n} value={sign(n.balance, n)} />}</td>
+            <td className="num act-col" onClick={(e) => e.stopPropagation()}>
+              <span className="rowact">
+                {n.is_group && <button className="btn sm" title="Add a group or account inside" onClick={() => setCreating({ parent: n.id })}>+</button>}{" "}
+                {!n.system && <button className="btn sm" title="Edit" onClick={() => setEditing(n)}>✎</button>}
+              </span>
+            </td>
+          </tr>,
+        );
+        if (n.is_group && !isClosed) walk(n.children, depth + 1);
+      }
+    };
+    walk(roots, 0);
+    return rows;
   };
-  if (tree) walk(tree, 0);
+
+  const root = (t: RootType) => tree?.filter((n) => n.root_type === t) ?? [];
+  const total = (t: RootType) => root(t).reduce((s, n) => s + n.balance, 0);
+  const flow = (t: RootType) => root(t).reduce((s, n) => s + n.activity, 0);
+  // Assets = what you owe + equity + what you've earned minus spent so far (income and expenses aren't closed
+  // into equity) + the starting balances your accounts were given (an opening balance has no other side)
+  const assets = total("asset"), owed = -total("liability"), equity = total("equity");
+  const result = total("income") - total("expense");
+  const openings = (ns: AccountNode[]): number => ns.reduce((s, n) => s + (n.is_group ? openings(n.children) : n.opening_balance || 0), 0);
+  const starting = openings([...root("asset"), ...root("liability")]);
+  const earned = flow("income"), spent = flow("expense");
+
+  const subGroups = (ns: AccountNode[], depth = 0): number[] =>
+    ns.flatMap((n) => (n.is_group ? [...(depth > 0 ? [n.id] : []), ...subGroups(n.children, depth + 1)] : []));
+  const head = (mode: "sheet" | "flow") => (
+    <thead><tr><th>Account</th>{mode === "sheet" && <th className="num">{monthLabel.split(" ")[0]}</th>}
+      <th className="num">{mode === "sheet" ? "Balance" : monthLabel}</th><th className="act-col" /></tr></thead>
+  );
+  const foot = (label: string, value: number, mode: "sheet" | "flow") => (
+    <tfoot><tr><td>{label}</td>{mode === "sheet" && <td />}<td className="num">{inr(value)}</td><td className="act-col" /></tr></tfoot>
+  );
+  const side = (title: string, roots: AccountNode[], mode: "sheet" | "flow", flip: boolean, footer: JSX.Element, extra?: JSX.Element) => (
+    <div className="card tree compact side-panel">
+      <h2>{title}</h2>
+      <table>{head(mode)}<tbody>{rowsOf(roots, mode, flip)}{extra}</tbody>{footer}</table>
+    </div>
+  );
 
   return (
     <>
       <div className="head">
-        <div><h1>Accounts</h1><p>Your chart of accounts. The 5 top-level types are fixed; everything under them is yours.</p></div>
+        <div><h1>Accounts</h1><p>Your balance sheet and this month's income and spending · <a href="#" onClick={(e) => { e.preventDefault(); setHelp(!help); }}>{help ? "hide help" : "how this works"}</a></p></div>
         <div className="act">
-          <label className="small"><input type="checkbox" checked={archived} onChange={(e) => setArchived(e.target.checked)} /> Show archived</label>
-          <select value={month} onChange={(e) => setMonth(e.target.value)}>{months.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}</select>
-          <button className="btn" onClick={() => setClosed(new Set(tree?.map((t) => t.id)))}>Collapse all</button>
-          <button className="btn" onClick={() => setClosed(new Set())}>Expand all</button>
           <button className="btn pri" onClick={() => setCreating({ parent: tree?.[0]?.children?.[0]?.id ?? tree?.[0]?.id ?? 0 })}>+ New group / account</button>
         </div>
       </div>
-      <ErrorBox error={error} />
-      <div className="grid two" style={{ gridTemplateColumns: "1fr 300px" }}>
-        <div className="card scroll tree" style={{ padding: 6 }}>
-          <table>
-            <thead><tr><th>Name</th><th>Type</th><th className="num">Activity this month</th><th className="num">Balance</th><th /></tr></thead>
-            <tbody>{rows}</tbody>
-          </table>
-        </div>
-        <div className="card small">
-          <h2>How this works</h2>
+      {help && (
+        <div className="card small" style={{ marginBottom: 12 }}>
           <ul style={{ paddingLeft: 18, margin: 0 }}>
-            <li><b>Groups</b> nest to any depth. <b>Accounts</b> are the leaves transactions post to.</li>
-            <li>Banks, cards, wallets and cash are accounts. So are categories (Groceries, Rent) and people.</li>
+            <li><b>Left:</b> what you have (assets, including what people owe you). <b>Right:</b> what you owe, your opening equity, and what you've earned minus spent so far. Both sides add up to the same total.</li>
+            <li><b>Groups</b> nest to any depth. <b>Accounts</b> are the leaves transactions post to. The 5 top-level types are fixed.</li>
             <li><b>People</b>: a <span className="pos">positive</span> balance means they owe you, <span className="neg">negative</span> means you owe them.</li>
-            <li>Accounts with transactions can be <b>archived</b>, not deleted.</li>
-            <li>Moving an account to another group keeps its history.</li>
+            <li>Accounts with transactions can be <b>archived</b>, not deleted. Moving an account to another group keeps its history.</li>
             <li>Set <b>last 4 digits</b> on bank and card accounts so imports can check the file belongs to them.</li>
           </ul>
         </div>
+      )}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 12 }}>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find an account…" style={{ flex: 1, minWidth: 180, maxWidth: 320 }} />
+        <select value={month} onChange={(e) => setMonth(e.target.value)} title="Month for the activity columns and income & spending">
+          {months.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+        </select>
+        <label className="small"><input type="checkbox" checked={quiet} onChange={(e) => toggleQuiet(e.target.checked)} /> Hide unused{quiet && hidden ? ` (${hidden})` : ""}</label>
+        <label className="small"><input type="checkbox" checked={archived} onChange={(e) => setArchived(e.target.checked)} /> Show archived</label>
+        <span style={{ flex: 1 }} />
+        <button className="btn sm" onClick={() => setShut(new Set(tree ? subGroups(tree) : []))}>Collapse all</button>
+        <button className="btn sm" onClick={() => setShut(new Set())}>Expand all</button>
       </div>
+      <ErrorBox error={error} />
+      {tree && (
+        <>
+          <div className="grid two sheet">
+            {side("What you have", root("asset"), "sheet", false, foot("Total", assets, "sheet"))}
+            {side("What you owe & equity", [...root("liability"), ...root("equity")], "sheet", true, foot("Total", owed + equity + starting + result, "sheet"),
+              needle ? undefined : (
+                <>
+                  {starting !== 0 && (
+                    <tr className="root" title="The balances your bank and card accounts started with (from your earliest statements, or typed in on this page)">
+                      <td style={{ paddingLeft: 8 }}><span className="car" />Starting balances</td><td className="num mut">—</td>
+                      <td className={`num ${starting < 0 ? "neg" : ""}`}>{inr(starting)}</td><td className="act-col" />
+                    </tr>
+                  )}
+                  <tr className="root" title="Income minus expenses since your records begin">
+                    <td style={{ paddingLeft: 8 }}><span className="car" />Earned − spent so far</td><td className="num mut">{earned - spent ? inr(earned - spent) : "—"}</td>
+                    <td className={`num ${result < 0 ? "neg" : ""}`}>{inr(result)}</td><td className="act-col" />
+                  </tr>
+                </>))}
+          </div>
+          <div className="grid two sheet" style={{ marginTop: 16 }}>
+            {side(`Spent · ${monthLabel}`, root("expense"), "flow", false, foot("Total spent", spent, "flow"))}
+            {side(`Earned · ${monthLabel}`, root("income"), "flow", false, foot("Total earned", earned, "flow"))}
+          </div>
+          {needle && found === 0 && <div className="empty">No account matches “{q}”.</div>}
+        </>
+      )}
       {creating && <CreateAccountModal parentId={creating.parent} onClose={() => setCreating(null)} onDone={() => { setCreating(null); refresh(); }} />}
       {editing && <EditModal node={editing} onClose={() => setEditing(null)} onDone={() => { setEditing(null); refresh(); }} />}
     </>
@@ -92,12 +198,12 @@ function amt(v: number) {
   return v ? inr(v) : <span className="mut">—</span>;
 }
 
-function Balance({ n }: { n: AccountNode }) {
+function Balance({ n, value }: { n: AccountNode; value: number }) {
   if (n.kind === "person" && !n.is_group) {
-    if (n.balance > 0) return <><span className="pos">{inr(n.balance)}</span> <span className="pill g">owes you</span></>;
-    if (n.balance < 0) return <><span className="neg">{inr(n.balance)}</span> <span className="pill r">you owe</span></>;
+    if (value > 0) return <><span className="pill g">owes you</span> <span className="pos">{inr(value)}</span></>;
+    if (value < 0) return <><span className="pill r">you owe</span> <span className="neg">{inr(value)}</span></>;
   }
-  return n.balance ? <span className={n.balance < 0 ? "neg" : ""}>{inr(n.balance)}</span> : <span className="mut">—</span>;
+  return value ? <span className={value < 0 ? "neg" : ""}>{inr(value)}</span> : <span className="mut">—</span>;
 }
 
 function EditModal({ node, onClose, onDone }: { node: AccountNode; onClose: () => void; onDone: () => void }) {
