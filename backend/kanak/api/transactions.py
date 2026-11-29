@@ -73,9 +73,13 @@ def list_txns(account_id: int | None = None, month: str | None = None, status: s
         payee_ids = select(Payee.id).where(Payee.name.ilike(like))
         cond = [Transaction.description.ilike(like), Transaction.raw_description.ilike(like), Transaction.payee_id.in_(payee_ids),
                 Transaction.notes.ilike(like)]
-        digits = q.replace(",", "").strip()
+        # an amount matches either way round (₹1,000 finds −₹1,000), and any line of the entry, so manual
+        # entries (which have no statement amount) and a share of a split are found too
+        digits = "".join(ch for ch in q if ch not in ",₹ +-−")
         try:
-            cond.append(func.abs(Transaction.source_amount) == int(round(float(digits) * 100)))
+            paise = int(round(float(digits) * 100))
+            cond.append(func.abs(Transaction.source_amount) == paise)
+            cond.append(Transaction.id.in_(select(Line.transaction_id).where(func.abs(Line.amount) == paise)))
         except ValueError:
             pass
         query = query.where(or_(*cond))

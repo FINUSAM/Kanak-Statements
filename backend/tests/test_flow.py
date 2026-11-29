@@ -439,3 +439,20 @@ def test_recent_people_follow_when_you_assigned_not_the_txn_date(client):
     flat = {a["id"]: a for a in client.get("/api/accounts/flat").json()}
     assert flat[older]["last_used"] > flat[newer]["last_used"]  # picked last, though its transaction is older
 
+
+
+def test_search_finds_an_amount_whichever_way_it_was_typed(client):
+    """₹43 finds an entry of −₹43, typing the minus or ₹ sign is fine, and manual entries (no
+    statement amount) are found by any of their lines."""
+    cash = acct_id(client, "Assets › Cash & wallets › Cash in hand")
+    pal = new_account(client, "Assets › People", "Pal", kind="person")
+    food = acct_id(client, "Expenses › Food › Eating out")
+    client.post("/api/transactions", json={"date": "2026-08-10", "description": "Gave cash", "lines": [
+        {"account_id": cash, "amount": -4300}, {"account_id": pal, "amount": 4300}]})
+    client.post("/api/transactions", json={"date": "2026-08-11", "description": "Lunch split", "lines": [
+        {"account_id": cash, "amount": -9000}, {"account_id": food, "amount": 3000}, {"account_id": pal, "amount": 6000}]})
+    found = lambda q: [t["description"] for t in client.get("/api/transactions", params={"q": q}).json()["items"]]  # noqa: E731
+    for q in ("43", "-43", "₹43.00", "43.00"):
+        assert found(q) == ["Gave cash"], q
+    assert found("30") == ["Lunch split"]  # a share of a split
+    assert found("90") == ["Lunch split"]

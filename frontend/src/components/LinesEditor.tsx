@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { FlatAccount, invalidateAccounts, post, put, Txn } from "../api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { FlatAccount, invalidateAccounts, post, put, STATEMENT_KINDS, Txn, TxnLine } from "../api";
 import { inr, rupees, toPaise } from "../format";
 import { AccountSelect, ErrorBox, useAccounts } from "./common";
 
@@ -164,6 +164,19 @@ function isUncat(path: string, accounts: FlatAccount[], id: number) {
   return a ? a.system && a.name === "Uncategorized" : path === "Uncategorized";
 }
 
+type Dir = "out" | "in";
+
+/** Which way a manual entry goes: "paid" has one line giving money (the main account) and the rest
+ *  receiving it; "received" is the other way round. With one line each way, it's read from your own
+ *  money's side (cash, a bank account) when the accounts' kinds are known. */
+export function sides(lines: TxnLine[], kindOf?: (id: number) => string | undefined): { dir: Dir; main: TxnLine | undefined; rest: TxnLine[] } {
+  const neg = lines.filter((l) => l.amount < 0), pos = lines.filter((l) => l.amount > 0);
+  const own = (l: TxnLine) => STATEMENT_KINDS.includes(kindOf?.(l.account_id) ?? "");
+  if ((pos.length === 1 && neg.length > 1) || (pos.length === 1 && neg.length === 1 && own(pos[0]) && !own(neg[0])))
+    return { dir: "in", main: pos[0], rest: neg };
+  return { dir: "out", main: neg[0], rest: pos };
+}
+
 /** Entries that are not on any statement: cash, or someone else paying for you. */
 export function ManualEntry({ initial, onSaved, defaultFrom, defaultFor }: {
   initial?: Txn | null; onSaved: () => void;
@@ -171,13 +184,14 @@ export function ManualEntry({ initial, onSaved, defaultFrom, defaultFor }: {
   defaultFrom?: number | null; defaultFor?: number | null;
 }) {
   const accounts = useAccounts();
-  const src = initial?.lines.find((l) => l.amount < 0);
+  const start = useMemo(() => (initial ? sides(initial.lines) : null), [initial]);
+  const [dir, setDir] = useState<Dir>(start?.dir ?? "out");
   const [dt, setDt] = useState(initial?.date ?? new Date().toISOString().slice(0, 10));
   const [desc, setDesc] = useState(initial?.description ?? "");
-  const [from, setFrom] = useState<number | null>(src?.account_id ?? (initial ? null : defaultFrom ?? null));
-  const [total, setTotal] = useState(src ? rupees(-src.amount) : "");
+  const [from, setFrom] = useState<number | null>(start ? start.main?.account_id ?? null : defaultFrom ?? null);
+  const [total, setTotal] = useState(start?.main ? rupees(Math.abs(start.main.amount)) : "");
   const [rows, setRows] = useState<Row[]>(
-    initial ? initial.lines.filter((l) => l.amount > 0).map((l) => ({ account_id: l.account_id, amount: rupees(l.amount), memo: l.memo ?? "" }))
+    start ? start.rest.map((l) => ({ account_id: l.account_id, amount: rupees(Math.abs(l.amount)), memo: l.memo ?? "" }))
       : [{ account_id: defaultFor ?? null, amount: "", memo: "" }]);
   const [error, setError] = useState<string | null>(null);
   const totalP = toPaise(total) ?? 0;
@@ -185,11 +199,27 @@ export function ManualEntry({ initial, onSaved, defaultFrom, defaultFor }: {
   const fromAcc = useMemo(() => accounts.find((a) => a.id === from), [accounts, from]);
   const set = (i: number, patch: Partial<Row>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
+  // An entry with one line each way could be read either way round: once the accounts are known, show
+  // "received into" your cash or bank account rather than "paid from" the person who gave it.
+  const flipped = useRef(false);
+  useEffect(() => {
+    if (flipped.current || !initial || !accounts.length || initial.lines.length !== 2) return;
+    flipped.current = true;
+    const kind = (id: number) => accounts.find((a) => a.id === id)?.kind ?? "";
+    const pos = initial.lines.find((l) => l.amount > 0), neg = initial.lines.find((l) => l.amount < 0);
+    if (pos && neg && STATEMENT_KINDS.includes(kind(pos.account_id)) && !STATEMENT_KINDS.includes(kind(neg.account_id))) {
+      setDir("in"); setFrom(pos.account_id);
+      setRows([{ account_id: neg.account_id, amount: rupees(-neg.amount), memo: neg.memo ?? "" }]);
+    }
+  }, [accounts, initial]);
+
   async function save() {
     setError(null);
-    if (!from || !totalP) return setError("Fill in who paid and the total");
-    const lines = [{ account_id: from, amount: -totalP, memo: null as string | null },
-      ...rows.filter((r) => r.account_id && toPaise(r.amount)).map((r) => ({ account_id: r.account_id!, amount: toPaise(r.amount)!, memo: r.memo || null }))];
+    if (!from || !totalP) return setError(dir === "out" ? "Fill in where the money was paid from and the total" : "Fill in where the money was received and the total");
+    if (totalP < 0 || rows.some((r) => (toPaise(r.amount) ?? 0) < 0)) return setError("Use the Paid / Received switch instead of minus amounts");
+    const sign = dir === "out" ? 1 : -1;  // paid: money leaves the main account and goes to the lines
+    const lines = [{ account_id: from, amount: -sign * totalP, memo: null as string | null },
+      ...rows.filter((r) => r.account_id && toPaise(r.amount)).map((r) => ({ account_id: r.account_id!, amount: sign * toPaise(r.amount)!, memo: r.memo || null }))];
     try {
       const body = { date: dt, description: desc || "Manual entry", lines };
       if (initial) await put(`/transactions/${initial.id}`, body);
@@ -206,13 +236,17 @@ export function ManualEntry({ initial, onSaved, defaultFrom, defaultFor }: {
         <div className="f" style={{ flex: 1 }}><label>Date</label><input type="date" value={dt} onChange={(e) => setDt(e.target.value)} /></div>
         <div className="f" style={{ flex: 2 }}><label>Description</label><input value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="e.g. Movie, Rahul paid" /></div>
       </div>
+      <div className="tabs" style={{ marginBottom: 12 }}>
+        <button className={dir === "out" ? "on" : ""} onClick={() => setDir("out")}>Paid</button>
+        <button className={dir === "in" ? "on" : ""} onClick={() => setDir("in")}>Received</button>
+      </div>
       <div className="row">
-        <div className="f" style={{ flex: 2 }}><label>Paid by / money came from</label>
-          <AccountSelect value={from} onChange={setFrom} placeholder="Cash, a person, an account…" />
+        <div className="f" style={{ flex: 2 }}><label>{dir === "out" ? "Paid from / paid by" : "Received into"}</label>
+          <AccountSelect value={from} onChange={setFrom} placeholder={dir === "out" ? "Cash, a person, an account…" : "Cash, an account…"} />
         </div>
         <div className="f" style={{ flex: 1 }}><label>Total ₹</label><input value={total} onChange={(e) => setTotal(e.target.value)} placeholder="900.00" /></div>
       </div>
-      <b className="small">What was it for</b>
+      <b className="small">{dir === "out" ? "What was it for" : "Where it came from"}</b>
       <table className="lines-table" style={{ marginTop: 6 }}>
         <tbody>
           {rows.map((r, i) => (
@@ -225,7 +259,7 @@ export function ManualEntry({ initial, onSaved, defaultFrom, defaultFor }: {
         </tbody>
       </table>
       <button className="btn sm" onClick={() => setRows([...rows, { account_id: null, amount: rupees(Math.max(totalP - used, 0)), memo: "" }])}>+ Add line</button>
-      {fromAcc?.kind === "person" && (
+      {dir === "out" && fromAcc?.kind === "person" && (
         <p className="small mut">Tip: if {fromAcc.name} paid for everyone, add a line back to <b>{fromAcc.name}</b> for their own share. Only your share then counts as owed.</p>
       )}
       <div className={`rem ${totalP && used === totalP ? "ok" : "bad"}`}><span>Assigned</span><span>{inr(used)} of {inr(totalP)}</span></div>

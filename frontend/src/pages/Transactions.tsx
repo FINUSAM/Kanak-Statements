@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { del, get, notifyChanged, patch, post, Txn } from "../api";
-import { AccountSelect, Drawer, ErrorBox, StatusPill, useAsync, useFitToWindow } from "../components/common";
-import { ManualEntry, SplitEditor } from "../components/LinesEditor";
+import { AccountSelect, Drawer, ErrorBox, StatusPill, useAccounts, useAsync, useFitToWindow } from "../components/common";
+import { ManualEntry, sides, SplitEditor } from "../components/LinesEditor";
 import { amountClass, fdate, inr, monthOptions } from "../format";
 
 const TABS: [string, string][] = [["", "All"], ["review", "To review"], ["split", "Splits"], ["transfer", "Transfers"]];
@@ -23,6 +23,8 @@ export default function Transactions() {
   const [manual, setManual] = useState(false);
   const [tick, setTick] = useState(0);
   const months = monthOptions(24);
+  const accounts = useAccounts();
+  const kindOf = (id: number) => accounts.find((a) => a.id === id)?.kind;
 
   const setParam = (k: string, v: string | null) => { const p = new URLSearchParams(params); v ? p.set(k, v) : p.delete(k); setParams(p); };
 
@@ -84,15 +86,18 @@ export default function Transactions() {
               <tbody>
                 {items.map((t) => {
                   const view = t.seen_from;
+                  // A manual entry has no statement account: show it from the account the money left (or came into)
+                  const own = !view && t.is_manual ? sides(t.lines, kindOf) : null;
                   // From the filtered account's side, the "category" is everything else: where the money came from
-                  const counters = view ? t.lines.filter((l) => l.account_id !== view.account_id) : t.lines.filter((l) => !l.is_source);
+                  const counters = view ? t.lines.filter((l) => l.account_id !== view.account_id)
+                    : own ? own.rest : t.lines.filter((l) => !l.is_source);
                   const open_ = !view && (t.status === "uncategorized" || t.status === "transfer_pending");
-                  const amount = view ? view.amount : t.amount;
+                  const amount = view ? view.amount : own?.main ? own.main.amount : t.amount;
                   return (
                     <tr key={t.id} className="click" onClick={() => setOpen(t)}>
                       <td style={{ whiteSpace: "nowrap" }}>{fdate(t.date, true)}</td>
-                      <td className="small"><AccountName path={view ? view.account : t.account} />
-                        {view && <div className="mut" style={{ fontSize: 11, whiteSpace: "nowrap" }}>{view.from ? `from ${view.from.split(" › ").pop()}` : "manual entry"}</div>}</td>
+                      <td className="small"><AccountName path={view ? view.account : own?.main ? own.main.account : t.account} />
+                        {(view || own) && <div className="mut" style={{ fontSize: 11, whiteSpace: "nowrap" }}>{view?.from ? `from ${view.from.split(" › ").pop()}` : "manual entry"}</div>}</td>
                       <td>{t.payee ?? t.description}<div className="rd" title={t.raw_description}>{t.type_code ? `${t.type_code} · ` : ""}{t.description}</div>
                         {t.notes && <div className="note" title={t.notes}>✎ {t.notes}</div>}</td>
                       <td onClick={(e) => open_ && e.stopPropagation()}>
@@ -104,7 +109,7 @@ export default function Transactions() {
                           <>{counters[0]?.account} <StatusPill status={t.status} by={t.categorized_by} /></>
                         )}
                       </td>
-                      <td className={`num ${t.is_manual && !view ? "mut" : amountClass(amount)}`}>{t.is_manual && !view ? inr(amount) : inr(amount, { sign: true })}</td>
+                      <td className={`num ${amountClass(amount)}`}>{inr(amount, { sign: true })}</td>
                     </tr>
                   );
                 })}
