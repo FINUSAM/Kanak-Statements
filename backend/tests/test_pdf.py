@@ -393,6 +393,36 @@ def test_health_flags_what_the_balance_checks_cannot_see(client):
     assert health()["Cash & wallets › Cash in hand is below zero"]["level"] == "warn"
 
 
+def test_health_flags_a_first_statement_that_opens_with_an_old_balance(client):
+    """The card's first statement starts in October owing money, the bank goes back to August, and
+    the old bill is paid after October starts, so no entry is older than the first statement."""
+    from .fakes import sbm_card_pdf
+
+    sbi = new_account(client, "Assets › Bank accounts", "SBI Savings")
+    card = new_account(client, "Liabilities › Credit cards", "Late card", kind="credit_card")
+    bank = sbi_like([(date(2026, 8, 20), " WDL TFR   UPI/DR/600000000001/Tea stall/YESB/tea@ok/pay   0000000000002 AT 00001 SAMPLE",
+                      -10000)], 1_000_000, period=("01-08-2026", "31-08-2026"))
+    b = client.post("/api/imports", files={"file": ("Email_Statement.xlsx", bank, "application/octet-stream")}).json()
+    preview(client, b, sbi)
+    client.post(f"/api/imports/{b['batch_id']}/commit")
+
+    def add(rows, opening, period, due_on):
+        up = upload(client, sbm_card_pdf(rows, opening, period=period, due_on=due_on), password="TEST1234").json()
+        preview(client, up, card)
+        client.post(f"/api/imports/{up['batch_id']}/commit")
+
+    title = "Credit cards › Late card: starts with a balance from earlier"
+    health = lambda: {h["title"]: h for h in client.get("/api/dashboard").json()["health"]}  # noqa: E731
+    add([(date(2026, 10, 15), "Bill Payment/bill amount", 100000)], 100000, ("10-10-2026", "09-11-2026"), "25-11-2026")
+    h = health()[title]
+    assert h["level"] == "warn" and "10 Oct 2026" in h["detail"] and "01 Aug 2026" in h["detail"], h
+
+    # the statement before it opens at zero: nothing older is missing
+    add([(date(2026, 9, 12), "UPI/DR/000000000001/Tea stall/YESB/tea@ok/Payment fr", -100000)], 0,
+        ("10-09-2026", "09-10-2026"), "25-10-2026")
+    assert title not in health()
+
+
 SBM_SEP_OCT = [
     (date(2026, 9, 12), "UPI/DR/000000000001/Tea stall/YESB/tea@ok/Payment fr", -2000),
     (date(2026, 9, 17), "UPI/DR/000000000002/Mobile rech/UTIB/recharge@ok/UPIIntent", -19900),

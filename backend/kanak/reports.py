@@ -273,6 +273,9 @@ def _unchecked(s: Session, accounts: dict, bal: dict, by_acc: dict, labels: dict
     others: dict[int, list] = {}
     for acc_id, d, amt in s.execute(q):
         others.setdefault(acc_id, []).append((d, amt))
+    # where each bank account's statements begin: your records go back at least that far
+    bank_from = {i: min((b.period_from for b in bs if b.period_from), default=None)
+                 for i, bs in by_acc.items() if i in accounts and accounts[i].kind == "bank"}
 
     for a in accounts.values():
         if a.is_group or a.archived:
@@ -295,6 +298,19 @@ def _unchecked(s: Session, accounts: dict, bal: dict, by_acc: dict, labels: dict
                               "detail": f"Its statements start on {starts:%d %b %Y}, but {d:%d %b %Y} {fmt_inr(amt)}{more} was recorded "
                                         "earlier from another account. An earlier statement is probably missing (or, for money from "
                                         "before your records begin, use Equity › Opening balances)."})
+        if a.id in by_acc:
+            # A first statement that opens with money already owed (or in the account), starting well after
+            # your bank records begin: the statement before it is missing. Nothing else catches this when
+            # that old balance is paid after the first statement starts.
+            first = min((b for b in by_acc[a.id] if b.period_from), key=lambda b: (b.period_from, b.id), default=None)
+            since = min((d for i, d in bank_from.items() if i != a.id and d), default=None)
+            if (first and first.opening_balance and since and a.opening_balance == first.opening_balance
+                    and first.period_from > since + timedelta(days=SLACK_DAYS)):
+                items.append({"level": "warn", "title": f"{labels[a.id]}: starts with a balance from earlier",
+                              "detail": f"Its first statement ({first.period_from:%d %b %Y}) opens at "
+                                        f"{fmt_inr(first.opening_balance)}, but your bank statements go back to "
+                                        f"{since:%d %b %Y}. The statement before it is probably missing, so what made up "
+                                        "that balance isn't recorded."})
         if a.kind == "cash" and bal.get(a.id, 0) < 0:
             items.append({"level": "warn", "title": f"{labels[a.id]} is below zero",
                           "detail": f"It shows {fmt_inr(bal[a.id])}: more cash recorded going out than coming in. Add the cash you "
