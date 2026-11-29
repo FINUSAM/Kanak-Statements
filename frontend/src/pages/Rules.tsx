@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { del, get, notifyChanged, patch, post, put } from "../api";
-import { AccountSelect, ErrorBox, Modal, useAsync } from "../components/common";
+import { AccountSelect, ErrorBox, Modal, useAccounts, useAsync } from "../components/common";
 import { fdate, inr } from "../format";
 
 const FIELD_LABEL: Record<string, string> = {
@@ -27,8 +27,10 @@ export default function Rules() {
   );
 }
 
-function condText(c: any) {
-  const v = Array.isArray(c.value) ? c.value.join(", ") : c.value;
+function condText(c: any, accountName: (id: number) => string | undefined) {
+  const v = c.field === "account_id"  // show the account's name, not its number
+    ? (Array.isArray(c.value) ? c.value : [c.value]).map((id: any) => accountName(Number(id)) ?? id).join(", ")
+    : Array.isArray(c.value) ? c.value.join(", ") : c.value;
   return `${FIELD_LABEL[c.field] ?? c.field} ${OP_LABEL[c.op] ?? c.op} “${v}”`;
 }
 
@@ -36,6 +38,8 @@ function RuleList() {
   const { data, error, reload } = useAsync(() => get("/rules"), []);
   const [editing, setEditing] = useState<any | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const accounts = useAccounts();
+  const accountName = (id: number) => accounts.find((a) => a.id === id)?.path.split(" › ").slice(-2).join(" › ");
   const [err, setErr] = useState<string | null>(null);
   async function move(i: number, dir: number) {
     const ids = data.map((r: any) => r.id);
@@ -75,7 +79,7 @@ function RuleList() {
               <tr key={r.id} style={{ opacity: r.enabled ? 1 : 0.55 }}>
                 <td style={{ whiteSpace: "nowrap" }}><button className="btn sm" onClick={() => move(i, -1)}>↑</button><button className="btn sm" onClick={() => move(i, 1)}>↓</button></td>
                 <td>{i + 1}</td><td>{r.name}</td>
-                <td>{r.conditions.map((c: any, k: number) => <span key={k}>{k > 0 && <span className="and">{r.match === "any" ? "OR" : "AND"}</span>}<span className="cond">{condText(c)}</span></span>)}</td>
+                <td>{r.conditions.map((c: any, k: number) => <span key={k}>{k > 0 && <span className="and">{r.match === "any" ? "OR" : "AND"}</span>}<span className="cond">{condText(c, accountName)}</span></span>)}</td>
                 <td>{r.action.type === "transfer" && <span className="actn">Transfer →</span>}{r.targets.map((t: string) => <span key={t} className="actn">{t}</span>)}</td>
                 <td className="num">{r.hit_count}</td>
                 <td><input type="checkbox" checked={r.enabled} onChange={() => toggle(r)} /></td>
