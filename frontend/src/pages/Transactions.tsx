@@ -121,7 +121,8 @@ export default function Transactions() {
         <Drawer onClose={() => setManual(false)}>
           <h3>Manual entry</h3>
           <p className="small mut">For things not on any statement: cash, or someone else paying for you.</p>
-          <ManualEntry onSaved={() => { setManual(false); refresh(); }} />
+          <ManualEntry onSaved={() => { setManual(false); refresh(); }}
+            defaultFrom={account ? Number(account) : null} defaultFor={category ? Number(category) : null} />
         </Drawer>
       )}
     </>

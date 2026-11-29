@@ -165,16 +165,20 @@ function isUncat(path: string, accounts: FlatAccount[], id: number) {
 }
 
 /** Entries that are not on any statement: cash, or someone else paying for you. */
-export function ManualEntry({ initial, onSaved }: { initial?: Txn | null; onSaved: () => void }) {
+export function ManualEntry({ initial, onSaved, defaultFrom, defaultFor }: {
+  initial?: Txn | null; onSaved: () => void;
+  /** For a new entry: start with these accounts picked (the ones the transaction list is filtered to). */
+  defaultFrom?: number | null; defaultFor?: number | null;
+}) {
   const accounts = useAccounts();
   const src = initial?.lines.find((l) => l.amount < 0);
   const [dt, setDt] = useState(initial?.date ?? new Date().toISOString().slice(0, 10));
   const [desc, setDesc] = useState(initial?.description ?? "");
-  const [from, setFrom] = useState<number | null>(src?.account_id ?? null);
+  const [from, setFrom] = useState<number | null>(src?.account_id ?? (initial ? null : defaultFrom ?? null));
   const [total, setTotal] = useState(src ? rupees(-src.amount) : "");
   const [rows, setRows] = useState<Row[]>(
     initial ? initial.lines.filter((l) => l.amount > 0).map((l) => ({ account_id: l.account_id, amount: rupees(l.amount), memo: l.memo ?? "" }))
-      : [{ account_id: null, amount: "", memo: "" }]);
+      : [{ account_id: defaultFor ?? null, amount: "", memo: "" }]);
   const [error, setError] = useState<string | null>(null);
   const totalP = toPaise(total) ?? 0;
   const used = rows.reduce((s, r) => s + (toPaise(r.amount) ?? 0), 0);
