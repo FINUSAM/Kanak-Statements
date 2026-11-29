@@ -121,13 +121,20 @@ export default function Accounts() {
     <thead><tr><th>Account</th>{mode === "sheet" && <th className="num">{monthLabel.split(" ")[0]}</th>}
       <th className="num">{mode === "sheet" ? "Balance" : monthLabel}</th><th className="act-col" /></tr></thead>
   );
-  const foot = (label: string, value: number, mode: "sheet" | "flow") => (
-    <tfoot><tr><td>{label}</td>{mode === "sheet" && <td />}<td className="num">{inr(value)}</td><td className="act-col" /></tr></tfoot>
+  // Both tables of a side share these widths, so the total at the bottom lines up with the rows above
+  const cols = (mode: "sheet" | "flow") => (
+    <colgroup><col />{mode === "sheet" && <col style={{ width: 120 }} />}<col style={{ width: mode === "sheet" ? 190 : 150 }} /><col style={{ width: 64 }} /></colgroup>
   );
+  const foot = (label: string, value: number, mode: "sheet" | "flow") => (
+    <table className="side-total">{cols(mode)}<tbody><tr><td>{label}</td>{mode === "sheet" && <td />}<td className="num">{inr(value)}</td><td /></tr></tbody></table>
+  );
+  // The two sides of a row are the same height, with each total at the bottom, like a balance sheet
   const side = (title: string, roots: AccountNode[], mode: "sheet" | "flow", flip: boolean, footer: JSX.Element, extra?: JSX.Element) => (
     <div className="card tree compact side-panel">
       <h2>{title}</h2>
-      <table>{head(mode)}<tbody>{rowsOf(roots, mode, flip)}{extra}</tbody>{footer}</table>
+      <table>{cols(mode)}{head(mode)}<tbody>{rowsOf(roots, mode, flip)}{extra}</tbody></table>
+      <div style={{ flex: 1 }} />
+      {footer}
     </div>
   );
 

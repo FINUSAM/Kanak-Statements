@@ -195,9 +195,11 @@ tr.dup td{color:var(--meta-ink)}
 .tree.compact tr.root td{padding-top:7px;padding-bottom:7px}
 .tree.compact .pill{font-size:11px;padding:0 7px}
 /* accounts: balance sheet, two sides */
-.sheet{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
-.side-panel{padding:10px 6px 6px;overflow-x:auto;min-width:0}
+.sheet{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:stretch}
+.side-panel{padding:10px 6px 6px;min-width:0;display:flex;flex-direction:column}
+.side-panel table{table-layout:fixed}
+.side-panel td:first-child{overflow:hidden;text-overflow:ellipsis}
 .side-panel h2{margin:2px 8px 8px}
-.side-panel tfoot td{font-weight:700;border-top:2px solid var(--line);border-bottom:0;padding-top:7px}
-.side-panel .act-col{width:1px;padding-left:0}
+.side-total td{font-weight:700;border-top:2px solid var(--line);border-bottom:0;padding-top:7px}
+.side-panel .act-col{padding-left:0}
 @media (max-width:1000px){.sheet{grid-template-columns:1fr}}
