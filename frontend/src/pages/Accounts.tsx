@@ -79,23 +79,22 @@ export default function Accounts() {
         rows.push(
           <tr key={n.id} className={cls} title={n.is_group ? undefined : "Show this account's transactions"}
             onClick={() => (n.is_group ? toggle(n.id) : navigate(txnsOf(n.id)))}>
-            <td style={{ paddingLeft: 8 + depth * 16 }}>
+            <td className="name-cell" style={{ paddingLeft: 8 + depth * 16 }}>
               <span className={`car${isClosed ? " closed" : ""}`}>{n.is_group ? "▾" : ""}</span>
               {n.is_group ? n.name : <Link to={txnsOf(n.id)} onClick={(e) => e.stopPropagation()} style={{ color: "inherit" }}>{n.name}</Link>}
               {n.last4 && <span className="mut"> ••{n.last4}</span>}
               {n.archived && <span className="pill" style={{ marginLeft: 6 }}>archived</span>}
               {n.is_group && count === 0 && <span className="mut small"> (empty)</span>}
               {n.is_group && isClosed && count > 0 && <span className="mut small" style={{ fontWeight: 400 }}> · {count}</span>}
-            </td>
-            {mode === "sheet" && <td className="num mut">{n.activity ? inr(sign(n.activity, n)) : "—"}</td>}
-            <td className="num">{mode === "flow" ? amt(n.activity) : <Balance n={n} value={sign(n.balance, n)} />}</td>
-            <td className="num act-col" onClick={(e) => e.stopPropagation()}>
-              <span className="rowact">
-                <Link className="btn sm" to={`/ledger?account=${n.id}`} title="Opening, running and closing balance">Ledger</Link>{" "}
-                {n.is_group && <button className="btn sm" title="Add a group or account inside" onClick={() => setCreating({ parent: n.id })}>+</button>}{" "}
+              {/* shown on hover over the end of the name, so they never need a column of their own */}
+              <span className="rowact" onClick={(e) => e.stopPropagation()}>
+                <Link className="btn sm" to={`/ledger?account=${n.id}`} title="Opening, running and closing balance">Ledger</Link>
+                {n.is_group && <button className="btn sm" title="Add a group or account inside" onClick={() => setCreating({ parent: n.id })}>+</button>}
                 {!n.system && <button className="btn sm" title="Edit" onClick={() => setEditing(n)}>✎</button>}
               </span>
             </td>
+            {mode === "sheet" && <td className="num mut">{n.activity ? inr(sign(n.activity, n)) : "—"}</td>}
+            <td className="num">{mode === "flow" ? amt(n.activity) : <Balance n={n} value={sign(n.balance, n)} />}</td>
           </tr>,
         );
         if (n.is_group && !isClosed) walk(n.children, depth + 1);
@@ -120,14 +119,14 @@ export default function Accounts() {
     ns.flatMap((n) => (n.is_group ? [...(depth > 0 ? [n.id] : []), ...subGroups(n.children, depth + 1)] : []));
   const head = (mode: "sheet" | "flow") => (
     <thead><tr><th>Account</th>{mode === "sheet" && <th className="num">{monthLabel.split(" ")[0]}</th>}
-      <th className="num">{mode === "sheet" ? "Balance" : monthLabel}</th><th className="act-col" /></tr></thead>
+      <th className="num">{mode === "sheet" ? "Balance" : monthLabel}</th></tr></thead>
   );
   // Both tables of a side share these widths, so the total at the bottom lines up with the rows above
   const cols = (mode: "sheet" | "flow") => (
-    <colgroup><col />{mode === "sheet" && <col style={{ width: 120 }} />}<col style={{ width: mode === "sheet" ? 190 : 150 }} /><col style={{ width: 64 }} /></colgroup>
+    <colgroup><col />{mode === "sheet" && <col style={{ width: 120 }} />}<col style={{ width: mode === "sheet" ? 190 : 150 }} /></colgroup>
   );
   const foot = (label: string, value: number, mode: "sheet" | "flow") => (
-    <table className="side-total">{cols(mode)}<tbody><tr><td>{label}</td>{mode === "sheet" && <td />}<td className="num">{inr(value)}</td><td /></tr></tbody></table>
+    <table className="side-total">{cols(mode)}<tbody><tr><td>{label}</td>{mode === "sheet" && <td />}<td className="num">{inr(value)}</td></tr></tbody></table>
   );
   // The two sides of a row are the same height, with each total at the bottom, like a balance sheet
   const side = (title: string, roots: AccountNode[], mode: "sheet" | "flow", flip: boolean, footer: JSX.Element, extra?: JSX.Element) => (
@@ -180,12 +179,12 @@ export default function Accounts() {
                   {starting !== 0 && (
                     <tr className="root" title="The balances your bank and card accounts started with (from your earliest statements, or typed in on this page)">
                       <td style={{ paddingLeft: 8 }}><span className="car" />Starting balances</td><td className="num mut">—</td>
-                      <td className={`num ${starting < 0 ? "neg" : ""}`}>{inr(starting)}</td><td className="act-col" />
+                      <td className={`num ${starting < 0 ? "neg" : ""}`}>{inr(starting)}</td>
                     </tr>
                   )}
                   <tr className="root" title="Income minus expenses since your records begin">
                     <td style={{ paddingLeft: 8 }}><span className="car" />Earned − spent so far</td><td className="num mut">{earned - spent ? inr(earned - spent) : "—"}</td>
-                    <td className={`num ${result < 0 ? "neg" : ""}`}>{inr(result)}</td><td className="act-col" />
+                    <td className={`num ${result < 0 ? "neg" : ""}`}>{inr(result)}</td>
                   </tr>
                 </>))}
           </div>

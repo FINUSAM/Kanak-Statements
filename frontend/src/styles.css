@@ -113,8 +113,10 @@ textarea.note-input{font-family:inherit;font-size:13px;resize:vertical}
 .tree tr.root td{background:var(--root-bg);font-weight:700}
 .car{display:inline-block;width:16px;color:var(--muted);transition:transform .15s}
 .car.closed{transform:rotate(-90deg)}
-.rowact{visibility:hidden}
+.name-cell{position:relative}
+.rowact{visibility:hidden;position:absolute;right:4px;top:50%;transform:translateY(-50%);display:inline-flex;gap:4px;white-space:nowrap;padding-left:8px;background:var(--panel);font-weight:400}
 tr:hover .rowact{visibility:visible}
+tr.click:hover .rowact{background:var(--hover)}
 /* import */
 .steps{display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap}
 .step{display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:8px;background:var(--panel);border:1px solid var(--line);color:var(--muted)}
@@ -201,8 +203,7 @@ tr.dup td{color:var(--meta-ink)}
 .side-panel td:first-child{overflow:hidden;text-overflow:ellipsis}
 .side-panel h2{margin:2px 8px 8px}
 .side-total td{font-weight:700;border-top:2px solid var(--line);border-bottom:0;padding-top:7px}
-.side-panel .act-col{padding-left:0}
-@media (max-width:1000px){.sheet{grid-template-columns:1fr}}
+@media (max-width:1200px){.sheet{grid-template-columns:1fr}}
 
 /* Multi-account picker and the Transactions filter bar */
 .ms{position:relative;display:inline-block;vertical-align:middle;min-width:180px}
