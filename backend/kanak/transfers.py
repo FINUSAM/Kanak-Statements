@@ -9,6 +9,7 @@ from .models import Account, ImportBatch, Line, Transaction, TransferRejection
 
 WINDOW_DAYS = 3
 OPEN = ("uncategorized", "transfer_pending")
+_UPI = re.compile(r"(?<![A-Za-z])UPI(?![A-Za-z])")
 
 
 def _words(acc: Account) -> list[str]:
@@ -16,6 +17,34 @@ def _words(acc: Account) -> list[str]:
     if acc.last4:
         ws.append(acc.last4)
     return ws
+
+
+def _says(text: str, word: str) -> bool:
+    """The word on its own, so a bank code like "SBIN" doesn't count as the account "SBI"."""
+    return re.search(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", text) is not None
+
+
+def _payee_history(s: Session, payee_ids: set) -> tuple[dict, dict]:
+    """For each payee: how many of its rows you confirmed as transfers, and where its other rows usually go."""
+    from collections import Counter
+    if not payee_ids:
+        return {}, {}
+    moved = Counter(s.scalars(select(Transaction.payee_id).where(Transaction.payee_id.in_(payee_ids),
+                                                                 Transaction.status.in_(("transfer", "linked")))))
+    usual: dict[int, Counter] = {}
+    q = (select(Transaction.payee_id, Line.account_id).join(Line, Line.transaction_id == Transaction.id)
+         .where(Transaction.payee_id.in_(payee_ids), Transaction.status == "categorized", Line.is_source.is_(False)))
+    for pid, acc in s.execute(q):
+        usual.setdefault(pid, Counter())[acc] += 1
+    return moved, usual
+
+
+def _level(good: list, bad: list) -> str:
+    if good and not bad:
+        return "likely"
+    if bad and not good:
+        return "unlikely"
+    return "check"
 
 
 def _summ(t: Transaction, labels: dict) -> dict:
@@ -47,6 +76,8 @@ def suggestions(s: Session) -> list[dict]:
                                .order_by(Transaction.date)))
     out, used = [], set()
     card_dues = _card_dues(s, accounts)
+    moved, usual = _payee_history(s, {t.payee_id for t in open_txns if t.payee_id})
+    names = {a.id: labels.get(a.id, a.name) for a in accounts.values()}
 
     # A) two open statement rows that mirror each other
     by_amount: dict[int, list[Transaction]] = {}
@@ -63,30 +94,46 @@ def suggestions(s: Session) -> list[dict]:
             if days > WINDOW_DAYS:
                 continue
             score, reasons = 50, [f"Same amount, {('same day' if days == 0 else f'{days} day(s) apart')}"]
+            good, bad = [], []  # evidence for and against: what makes a pair "likely" or "unlikely"
             if days == 0:
                 score += 20
             for x, y in ((a, b), (b, a)):
                 text = f"{x.description} {x.payee.name if x.payee else ''}".lower()
-                hits = [w for w in _words(accounts[y.source_account_id]) if w in text]
+                hits = [w for w in _words(accounts[y.source_account_id]) if _says(text, w)]
                 if hits:
-                    score += 20
-                    reasons.append(f"“{hits[0]}” appears in the {labels[x.source_account_id]} description")
+                    good.append(f"“{hits[0]}” appears in the {labels[x.source_account_id]} description")
                     break
-            for x in (a, b):
-                if abs(x.source_amount) in card_dues.get(x.source_account_id, ()):
-                    score += 20
-                    reasons.append(f"Pays the full amount due on {labels[x.source_account_id]}")
+            for x in (a, b):  # money going INTO a card that equals one of its bills
+                if x.source_amount > 0 and abs(x.source_amount) in card_dues.get(x.source_account_id, ()):
+                    good.append(f"Pays the full amount due on {labels[x.source_account_id]}")
                     break
             if "transfer_pending" in (a.status, b.status):
-                score += 10
-                reasons.append("A rule marked this as a transfer")
-            pairs.append((score, days, a, b, reasons))
-    pairs.sort(key=lambda p: (-p[0], p[1]))
-    for score, _, a, b, reasons in pairs:
+                good.append("A rule marked this as a transfer")
+            for x in (a, b):
+                if x.payee_id and moved.get(x.payee_id):
+                    good.append(f"You confirmed {x.payee.name} as a transfer before")
+                    break
+            pa, pb = (a.payee.name if a.payee else None), (b.payee.name if b.payee else None)
+            if pa and pb and pa.lower() == pb.lower():
+                good.append(f"{pa} on both sides")
+            elif (pa and pb and not (moved.get(a.payee_id) or moved.get(b.payee_id))
+                  and all(_UPI.search(x.description or "") for x in (a, b))):  # UPI rows name the other person
+                bad.append(f"Different people: {pa} ↔ {pb}")
+            for x in (a, b):
+                h = usual.get(x.payee_id) if x.payee_id and not moved.get(x.payee_id) else None
+                if h and sum(h.values()) >= 2:
+                    acc, _n = h.most_common(1)[0]
+                    bad.append(f"{x.payee.name} usually goes to {names.get(acc, '?')}")
+                    break
+            score += 20 * len(good) - 20 * len(bad)
+            pairs.append((score, days, a, b, reasons + good, bad, _level(good, bad)))
+    order = {"likely": 0, "check": 1, "unlikely": 2}
+    pairs.sort(key=lambda p: (order[p[6]], -p[0], p[1]))
+    for score, _, a, b, reasons, bad, level in pairs:
         if a.id in used or b.id in used:
             continue
         used |= {a.id, b.id}
-        out.append({"kind": "pair", "score": min(score, 100), "reasons": reasons,
+        out.append({"kind": "pair", "level": level, "score": max(0, min(score, 100)), "reasons": reasons, "against": bad,
                     "a": _summ(a, labels), "b": _summ(b, labels)})
 
     # B) an open row whose other side was already recorded from the other statement. That side may be a
@@ -103,11 +150,12 @@ def suggestions(s: Session) -> list[dict]:
             if s.scalars(select(Transaction.id).where(Transaction.linked_to_id == a.id)).first():
                 continue
             used.add(b.id)
-            out.append({"kind": "already_recorded", "score": 90,
-                        "reasons": [f"Already recorded as a transfer from {labels[a.source_account_id]}"],
+            out.append({"kind": "already_recorded", "level": "likely", "score": 90,
+                        "reasons": [f"Already recorded as a transfer from {labels[a.source_account_id]}"], "against": [],
                         "a": _summ(a, labels), "b": _summ(b, labels)})
             break
-    out.sort(key=lambda x: -x["score"])
+    order = {"likely": 0, "check": 1, "unlikely": 2}
+    out.sort(key=lambda x: (order[x["level"]], -x["score"]))
     return out
 
 

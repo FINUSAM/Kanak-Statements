@@ -223,3 +223,12 @@ tr.dup td{color:var(--meta-ink)}
 .filters input[type=date]{width:140px}
 .sums{display:flex;gap:14px;flex-wrap:wrap}
 .pill-x{border:0;background:none;padding:0 0 0 6px;font:inherit;cursor:pointer;color:inherit}
+.banner.xfer.check{background:var(--panel)}
+.banner.xfer.unlikely{background:var(--soft);opacity:.85}
+.xfer-badge{font-size:12px;font-weight:600;padding:1px 9px;border-radius:20px;white-space:nowrap;background:var(--green-soft);color:var(--green)}
+.xfer.check .xfer-badge{background:var(--brand-soft);color:var(--brand-ink)}
+.xfer.unlikely .xfer-badge{background:var(--red-soft);color:var(--red)}
+.xfer-why{display:flex;flex-wrap:wrap;gap:4px 12px;flex-basis:100%}
+.xfer-why .for{color:var(--green)}
+.xfer-why .against{color:var(--red)}
+.linkish{border:0;background:none;padding:0;font:inherit;color:var(--blue);cursor:pointer;text-decoration:underline}

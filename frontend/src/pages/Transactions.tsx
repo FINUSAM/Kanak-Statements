@@ -122,6 +122,12 @@ export default function Transactions() {
   }, [params, tick]);
   // the boxes follow the address bar (back button, Clear all)
   useEffect(() => { setQ(params.get("q") ?? ""); setMin(params.get("min") ?? ""); setMax(params.get("max") ?? ""); }, [params]);
+  // ?txn=123 opens that transaction, e.g. from a person's ledger on the People page
+  const txnParam = params.get("txn");
+  useEffect(() => {
+    if (txnParam) get<Txn>(`/transactions/${txnParam}`).then(setOpen).catch((e) => setError(e.message));
+  }, [txnParam]);
+  const closeOpen = () => { setOpen(null); if (txnParam) setParam("txn", null); };
 
   const refresh = () => { setTick((t) => t + 1); notifyChanged(); };
   useEffect(() => {  // an undo changed the data: reload, and close a drawer that may be stale
@@ -221,7 +227,7 @@ export default function Transactions() {
         </div>
       </div>
 
-      {open && <TxnDrawer key={open.id} txn={open} onClose={() => setOpen(null)} onChanged={() => { setOpen(null); refresh(); }}
+      {open && <TxnDrawer key={open.id} txn={open} onClose={closeOpen} onChanged={() => { closeOpen(); refresh(); }}
         onNote={(notes) => { setItems((xs) => xs.map((x) => (x.id === open.id ? { ...x, notes } : x))); }} />}
       {manual && (
         <Drawer onClose={() => setManual(false)}>
@@ -389,28 +395,54 @@ function ReviewGroups({ onChange, tick }: { onChange: () => void; tick: number }
   );
 }
 
+/** How sure Kanak is that two rows are one transfer, and what it based that on. */
+const LEVELS: Record<string, [string, string]> = {
+  likely: ["Likely transfer", "Something besides the amount points to a transfer, and nothing against it"],
+  check: ["Check", "Only the amount and date match, or the clues disagree: look at both rows before confirming"],
+  unlikely: ["Unlikely", "The clues point away from a transfer, e.g. two different people"],
+};
+
 function TransferBanners({ onChange, tick }: { onChange: () => void; tick: number }) {
   const { data } = useAsync(() => get("/transfers/suggestions"), [tick]);
   const [err, setErr] = useState<string | null>(null);
+  const [showUnlikely, setShowUnlikely] = useState(false);
   if (!data || data.length === 0) return null;
   async function act(path: string, s: any) {
     try { await post(path, { a_id: s.a.id, b_id: s.b.id }); onChange(); } catch (e: any) { setErr(e.message); }
   }
+  const main = data.filter((s: any) => s.level !== "unlikely");
+  const unlikely = data.filter((s: any) => s.level === "unlikely");
+  const side = (t: any) => <>{t.account} <span className={amountClass(t.amount)}>{inr(t.amount, { sign: true })}</span> on {fdate(t.date)}{t.payee && <span className="mut"> · {t.payee}</span>}</>;
+  const banner = (s: any) => {
+    const [label, help] = LEVELS[s.level ?? "check"];
+    const evidence = s.reasons.slice(s.kind === "pair" ? 1 : 0);  // the first pair reason is just "same amount"
+    return (
+      <div className={`banner xfer ${s.level ?? "check"}`} key={`${s.a.id}-${s.b.id}`}>
+        <span className="xfer-badge" title={help}>{label}</span>
+        <span>{side(s.a)} ↔ {side(s.b)}</span>
+        <span className="xfer-why small">
+          {s.kind === "pair" && <span className="mut">{s.reasons[0]}</span>}
+          {evidence.map((r: string) => <span key={r} className="for">✓ {r}</span>)}
+          {(s.against ?? []).map((r: string) => <span key={r} className="against">✗ {r}</span>)}
+          {s.kind === "pair" && evidence.length === 0 && !(s.against ?? []).length && <span className="mut">Nothing else links them</span>}
+        </span>
+        <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+          <button className="btn sm" onClick={() => act("/transfers/reject", s)}>Not a transfer</button>
+          <button className={`btn sm${s.level === "likely" ? " pri" : ""}`} onClick={() => act("/transfers/confirm", s)}>Confirm transfer</button>
+        </span>
+      </div>
+    );
+  };
   return (
     <>
       <ErrorBox error={err} />
-      {data.slice(0, 5).map((s: any) => (
-        <div className="banner" key={`${s.a.id}-${s.b.id}`}>
-          <b>{s.kind === "already_recorded" ? "Other side of a transfer:" : "Possible transfer:"}</b>
-          <span>{s.a.account} <span className={amountClass(s.a.amount)}>{inr(s.a.amount, { sign: true })}</span> on {fdate(s.a.date)} ↔ {s.b.account} <span className={amountClass(s.b.amount)}>{inr(s.b.amount, { sign: true })}</span> on {fdate(s.b.date)}</span>
-          <span className="small mut">{s.reasons.join(" · ")}</span>
-          <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-            <button className="btn sm" onClick={() => act("/transfers/reject", s)}>Not a transfer</button>
-            <button className="btn sm pri" onClick={() => act("/transfers/confirm", s)}>Confirm transfer</button>
-          </span>
-        </div>
-      ))}
-      {data.length > 5 && <div className="small mut" style={{ marginBottom: 10 }}>+ {data.length - 5} more possible transfers</div>}
+      {main.slice(0, 5).map(banner)}
+      {(main.length > 5 || unlikely.length > 0) && <div className="small mut" style={{ marginBottom: 10 }}>
+        {main.length > 5 && <>+ {main.length - 5} more possible transfers. </>}
+        {unlikely.length > 0 && <button className="linkish" onClick={() => setShowUnlikely(!showUnlikely)}>
+          {showUnlikely ? "Hide" : "Show"} {unlikely.length} unlikely match{unlikely.length === 1 ? "" : "es"}</button>}
+      </div>}
+      {showUnlikely && unlikely.map(banner)}
     </>
   );
 }

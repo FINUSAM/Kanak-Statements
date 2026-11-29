@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { del, get, invalidateAccounts, notifyChanged, post } from "../api";
 import { Drawer, ErrorBox, Modal, useAccounts, useAsync, useFitToWindow } from "../components/common";
 import { ManualEntry, personLabel } from "../components/LinesEditor";
@@ -13,11 +14,21 @@ function Status({ b }: { b: number }) {
 
 export default function People() {
   const { data: people, error, reload } = useAsync(() => get("/people"), []);
-  const [sel, setSel] = useState<number | null>(null);
+  // the chosen person lives in the address bar (?person=12), so a reload or the back button keeps them
+  const [params, setParams] = useSearchParams();
+  const sel = Number(params.get("person")) || null;
+  const setSel = (id: number, replace = false) => {
+    const p = new URLSearchParams(params);
+    p.set("person", String(id));
+    setParams(p, { replace });
+  };
   const [adding, setAdding] = useState(false);
   const [entry, setEntry] = useState(false);
 
-  useEffect(() => { if (people && !sel && people.length) setSel(people[0].id); }, [people, sel]);
+  useEffect(() => {
+    if (people && people.length && !people.some((p: any) => p.id === sel)) setSel(people[0].id, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [people, sel]);
   const active = (people ?? []).filter((p: any) => !p.archived);
   const owed = active.filter((p: any) => p.balance > 0).reduce((s: number, p: any) => s + p.balance, 0);
   const owe = -active.filter((p: any) => p.balance < 0).reduce((s: number, p: any) => s + p.balance, 0);
@@ -81,6 +92,8 @@ export default function People() {
 
 function PersonDetail({ person, path, onChange }: { person: any; path?: string; onChange: () => void }) {
   const { data: hist } = useAsync(() => get(`/people/${person.id}/history`), [person.id, person.balance, person.entries]);
+  const nav = useNavigate();
+  const inTxns = (txn?: number) => nav(`/transactions?account=${person.id}${txn ? `&txn=${txn}` : ""}`);
   const [alias, setAlias] = useState("");
   const [error, setError] = useState<string | null>(null);
   async function addAlias() {
@@ -96,6 +109,8 @@ function PersonDetail({ person, path, onChange }: { person: any; path?: string; 
         <div style={{ textAlign: "right" }}><div style={{ fontSize: 28, fontWeight: 700 }} className={person.balance > 0 ? "pos" : person.balance < 0 ? "neg" : ""}>{inr(Math.abs(person.balance))}</div><Status b={person.balance} /></div>
       </div>
       <div className="row" style={{ marginTop: 10, justifyContent: "flex-end" }}>
+        <button className="btn sm" onClick={() => inTxns()} title="All of this person's entries on the Transactions page">See in Transactions →</button>
+        <span className="spacer" />
         <span className="small mut">Export ledger:</span>
         <a className="btn sm" href={`/api/people/${person.id}/export?format=xlsx`} download>Excel</a>
         <a className="btn sm" href={`/api/people/${person.id}/export?format=csv`} download>CSV</a>
@@ -105,7 +120,7 @@ function PersonDetail({ person, path, onChange }: { person: any; path?: string; 
           <thead><tr><th>Date</th><th>What</th><th>Via</th><th className="num">Change</th><th className="num">Balance</th></tr></thead>
           <tbody>
             {(hist ?? []).map((h: any, i: number) => (
-              <tr key={i}><td style={{ whiteSpace: "nowrap" }}>{fdate(h.date, true)}</td><td>{h.description}{h.total !== null && <div className="small mut">total {inr(Math.abs(h.total))}</div>}{h.note && <div className="note">✎ {h.note}</div>}</td>
+              <tr key={i} className="click" onClick={() => inTxns(h.transaction_id)} title="Open in Transactions to edit"><td style={{ whiteSpace: "nowrap" }}>{fdate(h.date, true)}</td><td>{h.description}{h.total !== null && <div className="small mut">total {inr(Math.abs(h.total))}</div>}{h.note && <div className="note">✎ {h.note}</div>}</td>
                 <td className="small mut">{h.via}</td><td className={`num ${h.amount > 0 ? "pos" : "neg"}`}>{inr(h.amount, { sign: true })}</td><td className="num"><b>{inr(h.balance)}</b></td></tr>
             ))}
             {hist && hist.length === 0 && <tr><td colSpan={5} className="mut">No entries yet.</td></tr>}
