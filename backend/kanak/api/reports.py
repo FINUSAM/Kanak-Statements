@@ -1,3 +1,4 @@
+from datetime import date
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -47,6 +48,31 @@ def export_ledger(acc_id: int, format: str = "xlsx", s: Session = Depends(get_se
     return Response(data, media_type=media, headers={
         "Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"})
 
+
+
+def _download(data: bytes, name: str, media: str) -> Response:
+    ascii_name = name.encode("ascii", "replace").decode().replace("?", "-").replace('"', "")
+    return Response(data, media_type=media, headers={
+        "Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"})
+
+
+@router.get("/accounts/{acc_id}/ledger")
+def account_ledger(acc_id: int, date_from: date | None = None, date_to: date | None = None, s: Session = Depends(get_session)):
+    """Opening balance, each entry with the balance after it, and the closing balance."""
+    if not s.get(Account, acc_id):
+        raise HTTPException(404, "Account not found")
+    return reports.account_ledger(s, acc_id, date_from, date_to)
+
+
+@router.get("/accounts/{acc_id}/ledger/export")
+def export_account_ledger(acc_id: int, format: str = "xlsx", date_from: date | None = None, date_to: date | None = None,
+                          s: Session = Depends(get_session)):
+    acc = s.get(Account, acc_id)
+    if not acc:
+        raise HTTPException(404, "Account not found")
+    if format not in ("xlsx", "csv"):
+        raise HTTPException(400, "format must be xlsx or csv")
+    return _download(*export.account_ledger(s, acc, format, date_from, date_to))
 
 class PersonIn(BaseModel):
     name: str

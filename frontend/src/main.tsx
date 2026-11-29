@@ -9,6 +9,7 @@ import Transactions from "./pages/Transactions";
 import ImportPage from "./pages/Import";
 import Accounts from "./pages/Accounts";
 import People from "./pages/People";
+import LedgerPage from "./pages/Ledger";
 import Rules from "./pages/Rules";
 import Formats from "./pages/Formats";
 import ActivityPage from "./pages/Activity";
@@ -54,6 +55,7 @@ function Nav() {
       <NavLink to="/transactions">Transactions {review ? <span className="cnt">{review}</span> : null}</NavLink>
       <NavLink to="/import">Import</NavLink>
       <NavLink to="/accounts">Accounts</NavLink>
+      <NavLink to="/ledger">Ledger</NavLink>
       <NavLink to="/people">People</NavLink>
       <NavLink to="/rules">Rules</NavLink>
       <NavLink to="/formats">Bank formats</NavLink>
@@ -75,6 +77,7 @@ function App() {
             <Route path="/import" element={<ImportPage />} />
             <Route path="/accounts" element={<Accounts />} />
             <Route path="/people" element={<People />} />
+            <Route path="/ledger" element={<LedgerPage />} />
             <Route path="/rules" element={<Rules />} />
             <Route path="/formats" element={<Formats />} />
             <Route path="/activity" element={<ActivityPage />} />

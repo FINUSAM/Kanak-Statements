@@ -91,6 +91,7 @@ export default function Accounts() {
             <td className="num">{mode === "flow" ? amt(n.activity) : <Balance n={n} value={sign(n.balance, n)} />}</td>
             <td className="num act-col" onClick={(e) => e.stopPropagation()}>
               <span className="rowact">
+                <Link className="btn sm" to={`/ledger?account=${n.id}`} title="Opening, running and closing balance">Ledger</Link>{" "}
                 {n.is_group && <button className="btn sm" title="Add a group or account inside" onClick={() => setCreating({ parent: n.id })}>+</button>}{" "}
                 {!n.system && <button className="btn sm" title="Edit" onClick={() => setEditing(n)}>✎</button>}
               </span>

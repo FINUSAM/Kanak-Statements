@@ -434,3 +434,66 @@ def _unchecked(s: Session, accounts: dict, bal: dict, by_acc: dict, labels: dict
                           "detail": f"It shows {fmt_inr(bal[a.id])}: more cash recorded going out than coming in. Add the cash you "
                                     "had as its opening balance, or the cash withdrawals that are missing."})
     return items
+
+
+def descendants(s: Session, account_id: int) -> set[int]:
+    """The account and everything under it (a group's ledger covers all its accounts)."""
+    kids: dict[int | None, list[int]] = {}
+    for a_id, parent in s.execute(select(Account.id, Account.parent_id)):
+        kids.setdefault(parent, []).append(a_id)
+    out, todo = set(), [account_id]
+    while todo:
+        a = todo.pop()
+        if a not in out:
+            out.add(a)
+            todo += kids.get(a, [])
+    return out
+
+
+def account_ledger(s: Session, account_id: int, date_from: date | None = None, date_to: date | None = None) -> dict:
+    """Entries of one account (or a group: all accounts under it) between two dates, oldest first, with the
+    balance before the first one, after each one and at the end.
+
+    Shown the way the Accounts page shows it: for what you owe (liabilities), what you earned (income)
+    and equity, a rise is positive, so a card's balance is what you owe and an income account counts up.
+    One row per transaction; money moving between two accounts inside the group nets out and is left out.
+    """
+    from .api import account_labels
+    acc = s.get(Account, account_id)
+    if acc is None:
+        raise ValueError("Account not found")
+    ids = descendants(s, account_id)
+    sign = -1 if acc.root_type in ("liability", "income", "equity") else 1
+    labels = account_labels(s)
+    opening_bal = sum(a.opening_balance or 0 for a in s.scalars(select(Account).where(Account.id.in_(ids))))
+    if date_from:
+        opening_bal += s.scalar(select(func.coalesce(func.sum(Line.amount), 0)).join(Transaction, Transaction.id == Line.transaction_id)
+                                .where(Line.account_id.in_(ids), Transaction.date < date_from)) or 0
+    q = (select(Transaction).join(Line, Line.transaction_id == Transaction.id).where(Line.account_id.in_(ids))
+         .order_by(Transaction.date, Transaction.seq, Transaction.id).distinct())
+    if date_from:
+        q = q.where(Transaction.date >= date_from)
+    if date_to:
+        q = q.where(Transaction.date <= date_to)
+    run, rows, money_in, money_out = opening_bal, [], 0, 0
+    for t in s.scalars(q):
+        mine = [l for l in t.lines if l.account_id in ids]
+        amount = sum(l.amount for l in mine)
+        if amount == 0:
+            continue
+        run += amount
+        others = [l for l in t.lines if l.account_id not in ids]
+        against = ", ".join(dict.fromkeys(labels.get(l.account_id, "?") for l in others)) or "—"
+        where = ", ".join(dict.fromkeys(labels.get(l.account_id, "?") for l in mine)) if len(ids) > 1 else None
+        money_in += max(amount * sign, 0)
+        money_out += min(amount * sign, 0)
+        memo = next((l.memo for l in mine if l.memo), None)
+        rows.append({"transaction_id": t.id, "date": t.date.isoformat(),
+                     "description": memo or (t.payee.name if t.payee else t.description) or t.description,
+                     "detail": t.description, "against": against, "account": where, "status": t.status,
+                     "note": t.notes, "amount": amount * sign, "balance": run * sign})
+    return {"account_id": acc.id, "name": acc.name, "path": labels.get(acc.id, acc.name), "root_type": acc.root_type,
+            "kind": acc.kind, "is_group": acc.is_group, "flipped": sign < 0,
+            "from": date_from.isoformat() if date_from else None, "to": date_to.isoformat() if date_to else None,
+            "opening": opening_bal * sign, "closing": run * sign, "money_in": money_in, "money_out": money_out,
+            "count": len(rows), "rows": rows}

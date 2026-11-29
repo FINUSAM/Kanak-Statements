@@ -96,3 +96,70 @@ def person_ledger(s: Session, acc: Account, fmt: str) -> tuple[bytes, str, str]:
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue(), f"{stem}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+LEDGER_HEADERS = ["Date", "Description", "Details", "Against", "Change (₹)", "Balance (₹)", "Note"]
+SIDE_WORDS = {  # what a rise and a fall mean, by kind of account
+    "asset": ("money in", "money out"), "liability": ("owed more", "paid off"),
+    "income": ("earned", "taken back"), "expense": ("spent", "refunded"), "equity": ("added", "taken out"),
+}
+
+
+def account_ledger(s: Session, acc: Account, fmt: str, date_from: date | None = None,
+                   date_to: date | None = None) -> tuple[bytes, str, str]:
+    """Any account's ledger between two dates as Excel or CSV: opening, each entry with a running balance, closing."""
+    led = reports.account_ledger(s, acc.id, date_from, date_to)
+    up, down = SIDE_WORDS.get(led["root_type"], ("up", "down"))
+    span = (f"{date_from:%d %b %Y}" if date_from else "the start") + " – " + (f"{date_to:%d %b %Y}" if date_to else "today")
+    stem = re.sub(r"[^\w .-]+", "-", led["path"].replace(" › ", " - ")).strip() or "account"
+    stem = f"{stem} ledger {(date_from or date.today()).isoformat()}{f' to {date_to.isoformat()}' if date_to else ''}"
+    body = [[r["date"], r["description"], r["detail"] if r["detail"] != r["description"] else "", r["against"],
+             _rupees(r["amount"]), _rupees(r["balance"]), r["note"]] for r in led["rows"]]
+    opening_row = [None, "Opening balance", None, None, None, _rupees(led["opening"]), None]
+    closing_row = [None, "Closing balance", None, None, None, _rupees(led["closing"]), None]
+
+    if fmt == "csv":
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(LEDGER_HEADERS)
+        for r in [opening_row, *body, closing_row]:
+            w.writerow(["" if v is None else (f"{v:.2f}" if isinstance(v, float) else v) for v in r])
+        return buf.getvalue().encode("utf-8-sig"), f"{stem}.csv", "text/csv; charset=utf-8"
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = re.sub(r"[\[\]:*?/\\]", "-", led["name"])[:31] or "Ledger"
+    ws.append([f"{led['path']} · ledger"])
+    ws["A1"].font = Font(bold=True, size=14)
+    ws.append([f"{span} · {led['count']} entries · {up} ₹{led['money_in'] / 100:,.2f} · {down} ₹{-led['money_out'] / 100:,.2f}"])
+    ws.append([f"Exported {date.today():%d %b %Y} · + means {up}, − means {down}"])
+    ws["A3"].font = Font(italic=True, color="666666")
+    ws.append([])
+    ws.append(LEDGER_HEADERS)
+    head = ws.max_row
+    for c in ws[head]:
+        c.font = Font(bold=True)
+        c.fill = PatternFill("solid", fgColor="EEF2F7")
+    ws.append(opening_row)
+    for r in body:
+        ws.append([date.fromisoformat(r[0]), *r[1:]])
+    ws.append(closing_row)
+    for row in ws.iter_rows(min_row=head + 1):
+        if row[0].value is not None:
+            row[0].number_format = "DD MMM YYYY"
+        for c in row[4:6]:
+            c.number_format = MONEY
+        if row[4].value is not None:
+            row[4].font = Font(color="15803D" if row[4].value > 0 else "B91C1C")
+        row[5].font = Font(bold=True)
+        if row[1].value in ("Opening balance", "Closing balance") and row[0].value is None:
+            row[1].font = Font(bold=True)
+    for col, width in zip("ABCDEFG", (13, 34, 44, 26, 14, 16, 40)):
+        ws.column_dimensions[col].width = width
+    for row in ws.iter_rows(min_row=head + 1, min_col=2, max_col=7):
+        for c in (row[0], row[1], row[5]):
+            c.alignment = Alignment(wrap_text=True, vertical="top")
+    ws.freeze_panes = ws.cell(row=head + 1, column=1)
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue(), f"{stem}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
