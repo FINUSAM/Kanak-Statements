@@ -1,23 +1,77 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { del, get, notifyChanged, patch, post, Txn } from "../api";
-import { AccountSelect, Drawer, ErrorBox, StatusPill, useAccounts, useAsync, useFitToWindow } from "../components/common";
+import { AccountMultiSelect, AccountSelect, Drawer, ErrorBox, StatusPill, useAccounts, useAsync, useFitToWindow } from "../components/common";
 import { ManualEntry, sides, SplitEditor } from "../components/LinesEditor";
 import { amountClass, fdate, inr, monthOptions } from "../format";
 
 const TABS: [string, string][] = [["", "All"], ["review", "To review"], ["split", "Splits"], ["transfer", "Transfers"]];
 const PAGE = 100;
 
+/** Filters live in the address bar, so a filtered view can be bookmarked or opened from another page. */
+const FILTER_KEYS = ["account", "category", "month", "from", "to", "dir", "min", "max", "q", "batch"];
+
+/** A local date as YYYY-MM-DD (toISOString would give yesterday before 5:30 am in India). */
+function iso(d: Date) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+function monthRange(m: string): [string, string] {
+  const [y, mo] = m.split("-").map(Number);
+  return [`${m}-01`, `${m}-${String(new Date(y, mo, 0).getDate()).padStart(2, "0")}`];
+}
+/** Quick picks for the date boxes: each fills From and To. */
+function presetRange(v: string): [string, string] {
+  const now = new Date();
+  if (v === "30d") return [iso(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29)), iso(now)];
+  if (v === "3m") return [iso(new Date(now.getFullYear(), now.getMonth() - 2, 1)), iso(now)];
+  if (v === "year") return [`${now.getFullYear()}-01-01`, iso(now)];
+  if (/^\d{4}-\d{2}$/.test(v)) return monthRange(v);
+  return ["", ""];
+}
+const PRESETS: [string, string][] = [["", "All time"], ["30d", "Last 30 days"], ["3m", "Last 3 months"], ["year", "This year"]];
+
+/** A date box that only changes the filter once a whole date is in, or when you leave it. While you
+ *  type, the browser reports "" (a part is half typed) and years like 0002: neither should filter. */
+function DateBox({ value, onChange, title }: { value: string; onChange: (v: string | null) => void; title: string }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  const whole = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && Number(v.slice(0, 4)) >= 1990;
+  // typing "3" then "1" for the 31st passes through the 3rd: wait for a short pause before filtering
+  useEffect(() => {
+    if (text === value || !whole(text)) return;
+    const t = setTimeout(() => onChange(text), 800);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text]);
+  return (
+    <input type="date" value={text} title={title}
+      onChange={(e) => setText(e.target.value)}
+      onKeyDown={(e) => { if (e.key === "Enter" && whole(text) && text !== value) onChange(text); }}
+      onBlur={(e) => {  // emptied on purpose clears it; half typed (badInput) goes back to what it was
+        const v = e.target.value;
+        if (!v && !e.target.validity.badInput) { if (value) onChange(null); }
+        else if (!whole(v)) setText(value);
+        else if (v !== value) onChange(v);
+      }} />
+  );
+}
+const amountArg = (v: string) => (v.replace(/[,₹\s+\-−]/g, "") || null);
+
 export default function Transactions() {
   const [params, setParams] = useSearchParams();
   const status = params.get("status") ?? "";
-  const account = params.get("account");
+  const accountIds = (params.get("account") ?? "").split(",").filter(Boolean).map(Number);
   const category = params.get("category");
+  // an older link may say ?month=2026-10: that's just the 1st to the 31st
   const month = params.get("month") ?? "";
+  const [from, to] = params.get("from") || params.get("to") ? [params.get("from") ?? "", params.get("to") ?? ""]
+    : month ? monthRange(month) : ["", ""];
+  const dir = params.get("dir") ?? "";
   const batch = params.get("batch");
   const [q, setQ] = useState(params.get("q") ?? "");
+  const [min, setMin] = useState(params.get("min") ?? "");
+  const [max, setMax] = useState(params.get("max") ?? "");
   const [items, setItems] = useState<Txn[]>([]);
   const [total, setTotal] = useState(0);
+  const [sums, setSums] = useState<{ in: number; out: number }>({ in: 0, out: 0 });
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<Txn | null>(null);
   const [manual, setManual] = useState(false);
@@ -25,24 +79,49 @@ export default function Transactions() {
   const months = monthOptions(24);
   const accounts = useAccounts();
   const kindOf = (id: number) => accounts.find((a) => a.id === id)?.kind;
+  const account = accountIds.length === 1 ? String(accountIds[0]) : null;
 
-  const setParam = (k: string, v: string | null) => { const p = new URLSearchParams(params); v ? p.set(k, v) : p.delete(k); setParams(p); };
+  const setParam = (k: string, v: string | null) => setMany({ [k]: v });
+  function setMany(kv: Record<string, string | null>) {
+    const p = new URLSearchParams(params);
+    for (const [k, v] of Object.entries(kv)) v ? p.set(k, v) : p.delete(k);
+    setParams(p);
+  }
+  function setRange(f: string | null, t: string | null) {
+    if (f && t && f > t) [f, t] = [t, f];  // picked the wrong way round: still the same dates
+    setMany({ month: null, from: f, to: t });
+  }
+  const pickValue = [...PRESETS.map(([v]) => v), ...months.map((m) => m.value)]
+    .find((v) => { const [f, t] = presetRange(v); return f === from && t === to; }) ?? "custom";
+  const filtered = FILTER_KEYS.some((k) => params.get(k));
+  function clearAll() {
+    const p = new URLSearchParams(params);
+    FILTER_KEYS.forEach((k) => p.delete(k));
+    setParams(p);
+  }
 
   function query(offset: number) {
     const p = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
     if (status) p.set("status", status);
-    if (account) p.set("account_id", account);
-    if (category) p.set("category_id", category);
-    if (month) p.set("month", month);
+    if (accountIds.length) p.set("accounts", accountIds.join(","));
+    if (category) p.set("categories", category);
+    if (from) p.set("date_from", from);
+    if (to) p.set("date_to", to);
+    if (dir) p.set("direction", dir);
+    if (params.get("min")) p.set("min_amount", params.get("min")!);
+    if (params.get("max")) p.set("max_amount", params.get("max")!);
     if (batch) p.set("batch_id", batch);
     if (params.get("q")) p.set("q", params.get("q")!);
-    return get<{ total: number; items: Txn[] }>(`/transactions?${p}`);
+    return get<{ total: number; money_in: number; money_out: number; items: Txn[] }>(`/transactions?${p}`);
   }
 
   useEffect(() => {
-    query(0).then((r) => { setItems(r.items); setTotal(r.total); setError(null); }).catch((e) => setError(e.message));
+    query(0).then((r) => { setItems(r.items); setTotal(r.total); setSums({ in: r.money_in, out: r.money_out }); setError(null); })
+      .catch((e) => setError(e.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params, tick]);
+  // the boxes follow the address bar (back button, Clear all)
+  useEffect(() => { setQ(params.get("q") ?? ""); setMin(params.get("min") ?? ""); setMax(params.get("max") ?? ""); }, [params]);
 
   const refresh = () => { setTick((t) => t + 1); notifyChanged(); };
   useEffect(() => {  // an undo changed the data: reload, and close a drawer that may be stale
@@ -61,18 +140,40 @@ export default function Transactions() {
   return (
     <>
       <div className="head">
-        <div><h1>Transactions</h1><p>{total} transactions{batch ? ` from import #${batch}` : ""}</p></div>
+        <div><h1>Transactions</h1>
+          <p className="sums"><span>{total} transaction{total === 1 ? "" : "s"}{batch ? ` from import #${batch}` : ""}</span>
+            {total > 0 && <><span>In <b className="pos">{inr(sums.in)}</b></span><span>Out <b className="neg">{inr(sums.out)}</b></span>
+              {accountIds.length > 0 && <span>Net <b className={amountClass(sums.in + sums.out)}>{inr(sums.in + sums.out, { sign: true })}</b></span>}</>}</p></div>
         <div className="act"><button className="btn" onClick={() => setManual(true)}>+ Manual entry</button></div>
       </div>
-      <div className="row" style={{ marginBottom: 14 }}>
+      <div className="row" style={{ marginBottom: 8 }}>
         <div className="tabs">{TABS.map(([v, l]) => <button key={v} className={status === v ? "on" : ""} onClick={() => setParam("status", v || null)}>{l}</button>)}</div>
-        <AccountSelect value={account ? Number(account) : null} onChange={(id) => setParam("account", id ? String(id) : null)} placeholder="All accounts" />
-        <select value={month} onChange={(e) => setParam("month", e.target.value || null)}>
-          <option value="">All time</option>{months.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-        </select>
         <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && setParam("q", q || null)}
+          onBlur={() => q !== (params.get("q") ?? "") && setParam("q", q || null)}
           placeholder="Search payee, description, amount… (Enter)" style={{ flex: 1, minWidth: 200 }} />
-        {(category || batch) && <button className="btn sm" onClick={() => { const p = new URLSearchParams(params); p.delete("category"); p.delete("batch"); setParams(p); }}>Clear filter ×</button>}
+      </div>
+      <div className="filters">
+        <AccountMultiSelect value={accountIds} onChange={(ids) => setParam("account", ids.length ? ids.join(",") : null)} style={{ width: 230 }} />
+        <span className="row" style={{ gap: 6 }}>
+          <span className="mut small">From</span><DateBox value={from} onChange={(v) => setRange(v, to || null)} title="From this day (included)" />
+          <span className="mut small">to</span><DateBox value={to} onChange={(v) => setRange(from || null, v)} title="Up to this day (included)" />
+          <select value={pickValue} onChange={(e) => { const [f, t] = presetRange(e.target.value); setRange(f || null, t || null); }} title="Quick picks: fill From and To">
+            {PRESETS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            <optgroup label="Month">{months.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}</optgroup>
+            {pickValue === "custom" && <option value="custom" disabled>Your dates</option>}
+          </select>
+        </span>
+        <select value={dir} onChange={(e) => setParam("dir", e.target.value || null)} title="Money in or out of the chosen accounts">
+          <option value="">In &amp; out</option><option value="in">Money in</option><option value="out">Money out</option>
+        </select>
+        <input className="num-in" inputMode="decimal" value={min} onChange={(e) => setMin(e.target.value)} placeholder="Min ₹"
+          onKeyDown={(e) => e.key === "Enter" && setParam("min", amountArg(min))} onBlur={() => amountArg(min) !== params.get("min") && setParam("min", amountArg(min))} title="Smallest amount, either way round" />
+        <span className="mut">–</span>
+        <input className="num-in" inputMode="decimal" value={max} onChange={(e) => setMax(e.target.value)} placeholder="Max ₹"
+          onKeyDown={(e) => e.key === "Enter" && setParam("max", amountArg(max))} onBlur={() => amountArg(max) !== params.get("max") && setParam("max", amountArg(max))} title="Largest amount, either way round" />
+        {category && <span className="pill">Category: {accounts.find((a) => a.id === Number(category))?.name ?? category}
+          <button className="pill-x" onClick={() => setParam("category", null)} title="Remove">×</button></span>}
+        {filtered && <button className="btn sm" onClick={clearAll}>Clear all ×</button>}
       </div>
       <ErrorBox error={error} />
       <TransferBanners onChange={refresh} tick={tick} />
@@ -89,7 +190,7 @@ export default function Transactions() {
                   // A manual entry has no statement account: show it from the account the money left (or came into)
                   const own = !view && t.is_manual ? sides(t.lines, kindOf) : null;
                   // From the filtered account's side, the "category" is everything else: where the money came from
-                  const counters = view ? t.lines.filter((l) => l.account_id !== view.account_id)
+                  const counters = view ? t.lines.filter((l) => !(view.account_ids ?? [view.account_id]).includes(l.account_id))
                     : own ? own.rest : t.lines.filter((l) => !l.is_source);
                   const open_ = !view && (t.status === "uncategorized" || t.status === "transfer_pending");
                   const amount = view ? view.amount : own?.main ? own.main.amount : t.amount;

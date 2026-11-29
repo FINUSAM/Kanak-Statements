@@ -456,3 +456,29 @@ def test_search_finds_an_amount_whichever_way_it_was_typed(client):
         assert found(q) == ["Gave cash"], q
     assert found("30") == ["Lunch split"]  # a share of a split
     assert found("90") == ["Lunch split"]
+
+
+def test_filters_by_date_range_several_accounts_direction_and_amount(client):
+    """From/to dates, more than one account (a group means everything in it), money in or out and amount
+    limits, all from the chosen accounts' side, with totals of what came in and went out."""
+    cash = acct_id(client, "Assets › Cash & wallets › Cash in hand")
+    pal = new_account(client, "Assets › People", "Pal", kind="person")
+    kit = new_account(client, "Assets › People", "Kit", kind="person")
+    food = acct_id(client, "Expenses › Food › Eating out")
+    add = lambda d, desc, lines: client.post("/api/transactions", json={"date": d, "description": desc, "lines": lines})  # noqa: E731
+    add("2026-08-01", "Gave Pal", [{"account_id": cash, "amount": -4300}, {"account_id": pal, "amount": 4300}])
+    add("2026-08-15", "Kit paid back", [{"account_id": cash, "amount": 1200}, {"account_id": kit, "amount": -1200}])
+    add("2026-09-02", "Lunch", [{"account_id": cash, "amount": -700}, {"account_id": food, "amount": 700}])
+    people = next(a["id"] for a in client.get("/api/accounts/flat").json() if a["path"] == "Assets › People")
+
+    def get(**p):
+        r = client.get("/api/transactions", params=p).json()
+        return sorted(t["description"] for t in r["items"]), r["money_in"], r["money_out"]
+
+    assert get(date_from="2026-08-10", date_to="2026-09-30")[0] == ["Kit paid back", "Lunch"]
+    assert get(accounts=f"{pal},{kit}")[0] == ["Gave Pal", "Kit paid back"]
+    assert get(accounts=str(people)) == (["Gave Pal", "Kit paid back"], 4300, -1200)  # the group includes Pal and Kit
+    assert get(accounts=str(cash), direction="out") == (["Gave Pal", "Lunch"], 0, -5000)
+    assert get(direction="in")[0] == ["Kit paid back"]  # manual entries: the cash side
+    assert get(min_amount=10, max_amount=20)[0] == ["Kit paid back"]
+    assert get(accounts=f"{cash},{pal}", min_amount=40)[0] == []  # Gave Pal nets to zero between the two

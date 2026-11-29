@@ -3,13 +3,13 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from .. import activity, ledger, transfers
 from .. import rules as rules_mod
 from ..db import get_session
-from ..models import Line, Payee, Rule, Transaction
+from ..models import STATEMENT_KINDS, Account, Line, Payee, Rule, Transaction
 from ..seed import system_account
 from . import LineIn, account_paths, parse_month, short_path
 
@@ -41,21 +41,72 @@ def _rule_names(s: Session) -> dict:
     return {r.id: r.name for r in s.scalars(select(Rule))}
 
 
+def _ids(v: str | None) -> list[int]:
+    return [int(x) for x in (v or "").split(",") if x.strip().isdigit()]
+
+
+def _with_children(s: Session, ids: list[int]) -> set[int]:
+    """A group stands for every account under it: picking "Bank accounts" filters to all banks."""
+    kids: dict[int, list[int]] = {}
+    for a_id, parent in s.execute(select(Account.id, Account.parent_id)):
+        kids.setdefault(parent, []).append(a_id)
+    out, todo = set(), list(ids)
+    while todo:
+        a = todo.pop()
+        if a not in out:
+            out.add(a)
+            todo += kids.get(a, [])
+    return out
+
+
+def _paise(v: float | None) -> int | None:
+    return None if v is None else int(round(abs(v) * 100))
+
+
 @router.get("/transactions")
-def list_txns(account_id: int | None = None, month: str | None = None, status: str | None = None,
+def list_txns(account_id: int | None = None, accounts: str | None = None, month: str | None = None,
+              date_from: date | None = None, date_to: date | None = None, status: str | None = None,
               q: str | None = None, payee_id: int | None = None, category_id: int | None = None,
+              categories: str | None = None, direction: str | None = None,
+              min_amount: float | None = None, max_amount: float | None = None,
               batch_id: int | None = None, limit: int = 100, offset: int = 0, s: Session = Depends(get_session)):
+    """`accounts` (comma-separated ids, groups include everything under them) shows entries touching any of
+    them, seen from their side. `direction` and the amount limits use that same amount: what went into or
+    out of the chosen accounts, or with none chosen, the statement amount (manual entries: the money
+    account's side)."""
     query = select(Transaction).options(selectinload(Transaction.lines), selectinload(Transaction.payee))
     if batch_id:
         query = query.where(Transaction.batch_id == batch_id)
-    if account_id:
-        sub = select(Line.transaction_id).where(Line.account_id == account_id)
-        query = query.where(or_(Transaction.source_account_id == account_id, Transaction.id.in_(sub)))
-    if category_id:
-        query = query.where(Transaction.id.in_(select(Line.transaction_id).where(Line.account_id == category_id, Line.is_source.is_(False))))
+    chosen = _with_children(s, _ids(accounts) + ([account_id] if account_id else []))
+    if chosen:
+        # the amount from the chosen accounts' side; a transfer between two of them nets to zero
+        amt = (select(func.sum(Line.amount)).where(Line.transaction_id == Transaction.id, Line.account_id.in_(chosen))
+               .correlate(Transaction).scalar_subquery())
+        query = query.where(Transaction.id.in_(select(Line.transaction_id).where(Line.account_id.in_(chosen))))
+    else:
+        own = (select(func.sum(Line.amount)).join(Account, Account.id == Line.account_id)
+               .where(Line.transaction_id == Transaction.id, Account.kind.in_(STATEMENT_KINDS + ("cash",)))
+               .correlate(Transaction).scalar_subquery())
+        amt = case((Transaction.source_account_id.is_not(None), Transaction.source_amount), else_=own)
+    cats = _with_children(s, _ids(categories) + ([category_id] if category_id else []))
+    if cats:
+        query = query.where(Transaction.id.in_(select(Line.transaction_id).where(Line.account_id.in_(cats), Line.is_source.is_(False))))
     rng = parse_month(month)
     if rng:
         query = query.where(Transaction.date >= rng[0], Transaction.date <= rng[1])
+    if date_from:
+        query = query.where(Transaction.date >= date_from)
+    if date_to:
+        query = query.where(Transaction.date <= date_to)
+    if direction == "in":
+        query = query.where(amt > 0)
+    elif direction == "out":
+        query = query.where(amt < 0)
+    lo, hi = _paise(min_amount), _paise(max_amount)
+    if lo is not None:
+        query = query.where(func.abs(amt) >= lo)
+    if hi is not None:
+        query = query.where(func.abs(amt) <= hi)
     if status == "review":
         query = query.where(Transaction.status.in_(("uncategorized", "transfer_pending")))
     elif status == "split":
@@ -83,24 +134,29 @@ def list_txns(account_id: int | None = None, month: str | None = None, status: s
         except ValueError:
             pass
         query = query.where(or_(*cond))
-    total = s.scalar(select(func.count()).select_from(query.subquery()))
+    sums = query.with_only_columns(amt.label("amt")).order_by(None).subquery()
+    total, money_in, money_out = s.execute(select(
+        func.count(), func.coalesce(func.sum(case((sums.c.amt > 0, sums.c.amt))), 0),
+        func.coalesce(func.sum(case((sums.c.amt < 0, sums.c.amt))), 0))).one()
     rows = s.scalars(query.order_by(Transaction.date.desc(), Transaction.seq.desc(), Transaction.id.desc())
                      .limit(min(limit, 500)).offset(offset))
     paths, names = account_paths(s), _rule_names(s)
     items = []
     for t in rows:
         out = txn_out(t, paths, names)
-        if account_id and t.source_account_id != account_id:
-            out["seen_from"] = _seen_from(t, account_id, paths)
+        if chosen and t.source_account_id not in chosen:
+            out["seen_from"] = _seen_from(t, chosen, paths)
         items.append(out)
-    return {"total": total, "items": items}
+    return {"total": total, "money_in": money_in, "money_out": money_out, "items": items}
 
 
-def _seen_from(t: Transaction, account_id: int, paths: dict) -> dict:
-    """The same entry from the filtered account's side: a card payment from SBI, listed under the card,
+def _seen_from(t: Transaction, chosen: set[int], paths: dict) -> dict:
+    """The same entry from the filtered accounts' side: a card payment from SBI, listed under the card,
     is money in for the card (+₹1,000), not SBI's −₹1,000."""
-    return {"account_id": account_id, "account": short_path(paths[account_id]),
-            "amount": sum(l.amount for l in t.lines if l.account_id == account_id),
+    mine = [l for l in t.lines if l.account_id in chosen]
+    return {"account_id": mine[0].account_id, "account_ids": sorted({l.account_id for l in mine}),
+            "account": short_path(paths[mine[0].account_id]),
+            "amount": sum(l.amount for l in mine),
             "from": short_path(paths[t.source_account_id]) if t.source_account_id else None}
 
 

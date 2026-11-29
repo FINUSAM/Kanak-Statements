@@ -230,3 +230,77 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): { data: T | 
   }, []);
   return { data, error, loading, reload: () => setTick((t) => t + 1) };
 }
+
+/** Pick any number of accounts, groups included (a group means everything under it).
+ *  Shows as one button ("Savings, Cash +2"); the list opens below with a search box and checkboxes. */
+export function AccountMultiSelect({ value, onChange, placeholder = "All accounts", style }: {
+  value: number[]; onChange: (ids: number[]) => void; placeholder?: string; style?: React.CSSProperties;
+}) {
+  const all = useAccounts().filter((a) => !a.archived && a.parent_id !== null);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const box = useRef<HTMLSpanElement>(null);
+  const byId = new Map(all.map((a) => [a.id, a]));
+  const chosen = new Set(value);
+  // a ticked group ticks everything under it
+  const implied = (a: FlatAccount): boolean => {
+    for (let p = a.parent_id; p !== null; p = byId.get(p)?.parent_id ?? null) if (chosen.has(p)) return true;
+    return false;
+  };
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); setOpen(false); } };
+    document.addEventListener("mousedown", away);
+    window.addEventListener("keydown", esc, true);
+    return () => { document.removeEventListener("mousedown", away); window.removeEventListener("keydown", esc, true); };
+  }, [open]);
+
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const list = all.filter((a) => { const p = a.path.toLowerCase(); return words.every((w) => p.includes(w)); });
+  const toggle = (id: number) => {
+    if (chosen.has(id)) return onChange(value.filter((v) => v !== id));
+    // ticking a group drops its members that were ticked one by one: the group covers them
+    const under = (a: FlatAccount | undefined): boolean => { for (let p = a?.parent_id ?? null; p !== null; p = byId.get(p)?.parent_id ?? null) if (p === id) return true; return false; };
+    onChange([...value.filter((v) => !under(byId.get(v))), id]);
+  };
+  const names = value.map((id) => byId.get(id)?.name).filter(Boolean) as string[];
+  const label = names.length === 0 ? placeholder : names.length <= 2 ? names.join(", ") : `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
+  let lastRoot = "";
+  return (
+    <span className="ms" style={style} ref={box}>
+      <button type="button" className={`ms-btn${names.length ? " on" : ""}`} onClick={() => { setOpen(!open); setQuery(""); }} title={names.join(", ")}>{label}</button>
+      {open && (
+        <div className="acs-list ms-list">
+          <div className="ms-head">
+            <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find an account or group…" />
+          </div>
+          <div className="ms-body">
+            {list.length === 0 && <div className="acs-empty">No account matches “{query}”</div>}
+            {list.map((a) => {
+              const parts = a.path.split(" › ");
+              const root = parts[0];
+              const head = root !== lastRoot ? <div className="acs-root">{root}</div> : null;
+              lastRoot = root;
+              const inGroup = implied(a);
+              return (
+                <div key={a.id}>
+                  {head}
+                  <label className={`ms-opt${a.is_group ? " grp" : ""}${inGroup ? " mut" : ""}`} style={{ paddingLeft: 12 + (words.length ? 0 : (parts.length - 2) * 14) }}>
+                    <input type="checkbox" checked={chosen.has(a.id) || inGroup} disabled={inGroup} onChange={() => toggle(a.id)} />
+                    {words.length ? parts.slice(1).join(" › ") : a.name}{a.is_group && <span className="mut small"> · all</span>}
+                  </label>
+                </div>
+              );
+            })}
+          </div>
+          <div className="ms-foot">
+            <button type="button" className="btn sm" disabled={!value.length} onClick={() => onChange([])}>Clear</button>
+            <span className="mut small">{value.length ? `${value.length} chosen` : "none chosen: all accounts"}</span>
+            <button type="button" className="btn sm pri" onClick={() => setOpen(false)}>Done</button>
+          </div>
+        </div>
+      )}
+    </span>
+  );
+}

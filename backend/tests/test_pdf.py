@@ -142,7 +142,7 @@ def test_card_payment_with_reward_links_to_the_repayment_row(client):
 
     # listed under the card, the bank payment shows from the card's side: money in, from SBI
     row = next(t for t in client.get("/api/transactions", params={"account_id": card}).json()["items"] if t["id"] == pay["id"])
-    assert row["seen_from"] == {"account_id": card, "account": "Credit cards › slice card", "amount": SPENT, "from": "Bank accounts › SBI Savings"}
+    assert row["seen_from"] == {"account_id": card, "account_ids": [card], "account": "Credit cards › slice card", "amount": SPENT, "from": "Bank accounts › SBI Savings"}
     own = client.get("/api/transactions", params={"account_id": sbi}).json()["items"]
     assert "seen_from" not in next(t for t in own if t["id"] == pay["id"])  # its own account: as before
 
