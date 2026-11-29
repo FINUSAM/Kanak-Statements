@@ -482,3 +482,7 @@ def test_filters_by_date_range_several_accounts_direction_and_amount(client):
     assert get(direction="in")[0] == ["Kit paid back"]  # manual entries: the cash side
     assert get(min_amount=10, max_amount=20)[0] == ["Kit paid back"]
     assert get(accounts=f"{cash},{pal}", min_amount=40)[0] == []  # Gave Pal nets to zero between the two
+    # leaving accounts out: everything except what touches them (a group leaves out all of it)
+    assert get(exclude_accounts=str(pal))[0] == ["Kit paid back", "Lunch"]
+    assert get(exclude_accounts=str(people)) == (["Lunch"], 0, -700)
+    assert get(accounts=str(cash), exclude_accounts=str(food))[0] == ["Gave Pal", "Kit paid back"]

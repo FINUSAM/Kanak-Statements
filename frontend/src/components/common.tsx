@@ -232,9 +232,11 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): { data: T | 
 }
 
 /** Pick any number of accounts, groups included (a group means everything under it).
- *  Shows as one button ("Savings, Cash +2"); the list opens below with a search box and checkboxes. */
-export function AccountMultiSelect({ value, onChange, placeholder = "All accounts", style }: {
+ *  Shows as one button ("Savings, Cash +2"); the list opens below with a search box and checkboxes.
+ *  With onExcludeChange, a switch at the top turns the ticks into "leave these out" ("All except Cash"). */
+export function AccountMultiSelect({ value, onChange, placeholder = "All accounts", style, exclude = false, onExcludeChange }: {
   value: number[]; onChange: (ids: number[]) => void; placeholder?: string; style?: React.CSSProperties;
+  exclude?: boolean; onExcludeChange?: (exclude: boolean) => void;
 }) {
   const all = useAccounts().filter((a) => !a.archived && a.parent_id !== null);
   const [open, setOpen] = useState(false);
@@ -265,14 +267,19 @@ export function AccountMultiSelect({ value, onChange, placeholder = "All account
     onChange([...value.filter((v) => !under(byId.get(v))), id]);
   };
   const names = value.map((id) => byId.get(id)?.name).filter(Boolean) as string[];
-  const label = names.length === 0 ? placeholder : names.length <= 2 ? names.join(", ") : `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
+  const some = names.length === 0 ? "" : names.length <= 2 ? names.join(", ") : `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
+  const label = names.length === 0 ? placeholder : exclude ? `All except ${some}` : some;
   let lastRoot = "";
   return (
     <span className="ms" style={style} ref={box}>
-      <button type="button" className={`ms-btn${names.length ? " on" : ""}`} onClick={() => { setOpen(!open); setQuery(""); }} title={names.join(", ")}>{label}</button>
+      <button type="button" className={`ms-btn${names.length ? " on" : ""}${names.length && exclude ? " except" : ""}`} onClick={() => { setOpen(!open); setQuery(""); }} title={(exclude ? "Leaving out: " : "") + names.join(", ")}>{label}</button>
       {open && (
         <div className="acs-list ms-list">
           <div className="ms-head">
+            {onExcludeChange && <div className="tabs ms-mode">
+              <button type="button" className={exclude ? "" : "on"} onClick={() => onExcludeChange(false)} title="Show only entries in the ticked accounts">Show only</button>
+              <button type="button" className={exclude ? "on" : ""} onClick={() => onExcludeChange(true)} title="Show everything except entries that touch the ticked accounts">Leave out</button>
+            </div>}
             <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find an account or group…" />
           </div>
           <div className="ms-body">
@@ -296,7 +303,7 @@ export function AccountMultiSelect({ value, onChange, placeholder = "All account
           </div>
           <div className="ms-foot">
             <button type="button" className="btn sm" disabled={!value.length} onClick={() => onChange([])}>Clear</button>
-            <span className="mut small">{value.length ? `${value.length} chosen` : "none chosen: all accounts"}</span>
+            <span className="mut small">{value.length ? `${value.length} ${exclude ? "left out" : "chosen"}` : "none ticked: all accounts"}</span>
             <button type="button" className="btn sm pri" onClick={() => setOpen(false)}>Done</button>
           </div>
         </div>

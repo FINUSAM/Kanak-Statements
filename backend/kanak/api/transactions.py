@@ -64,7 +64,8 @@ def _paise(v: float | None) -> int | None:
 
 
 @router.get("/transactions")
-def list_txns(account_id: int | None = None, accounts: str | None = None, month: str | None = None,
+def list_txns(account_id: int | None = None, accounts: str | None = None, exclude_accounts: str | None = None,
+              month: str | None = None,
               date_from: date | None = None, date_to: date | None = None, status: str | None = None,
               q: str | None = None, payee_id: int | None = None, category_id: int | None = None,
               categories: str | None = None, direction: str | None = None,
@@ -73,7 +74,7 @@ def list_txns(account_id: int | None = None, accounts: str | None = None, month:
     """`accounts` (comma-separated ids, groups include everything under them) shows entries touching any of
     them, seen from their side. `direction` and the amount limits use that same amount: what went into or
     out of the chosen accounts, or with none chosen, the statement amount (manual entries: the money
-    account's side)."""
+    account's side). `exclude_accounts` hides every entry that touches any of those (and what is under them)."""
     query = select(Transaction).options(selectinload(Transaction.lines), selectinload(Transaction.payee))
     if batch_id:
         query = query.where(Transaction.batch_id == batch_id)
@@ -88,6 +89,9 @@ def list_txns(account_id: int | None = None, accounts: str | None = None, month:
                .where(Line.transaction_id == Transaction.id, Account.kind.in_(STATEMENT_KINDS + ("cash",)))
                .correlate(Transaction).scalar_subquery())
         amt = case((Transaction.source_account_id.is_not(None), Transaction.source_amount), else_=own)
+    left_out = _with_children(s, _ids(exclude_accounts))
+    if left_out:
+        query = query.where(Transaction.id.not_in(select(Line.transaction_id).where(Line.account_id.in_(left_out))))
     cats = _with_children(s, _ids(categories) + ([category_id] if category_id else []))
     if cats:
         query = query.where(Transaction.id.in_(select(Line.transaction_id).where(Line.account_id.in_(cats), Line.is_source.is_(False))))

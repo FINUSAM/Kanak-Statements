@@ -9,7 +9,7 @@ const TABS: [string, string][] = [["", "All"], ["review", "To review"], ["split"
 const PAGE = 100;
 
 /** Filters live in the address bar, so a filtered view can be bookmarked or opened from another page. */
-const FILTER_KEYS = ["account", "category", "month", "from", "to", "dir", "min", "max", "q", "batch"];
+const FILTER_KEYS = ["account", "xaccount", "category", "month", "from", "to", "dir", "min", "max", "q", "batch"];
 
 /** A local date as YYYY-MM-DD (toISOString would give yesterday before 5:30 am in India). */
 function iso(d: Date) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
@@ -59,6 +59,9 @@ export default function Transactions() {
   const [params, setParams] = useSearchParams();
   const status = params.get("status") ?? "";
   const accountIds = (params.get("account") ?? "").split(",").filter(Boolean).map(Number);
+  const leftOut = (params.get("xaccount") ?? "").split(",").filter(Boolean).map(Number);  // "all accounts except these"
+  const [exclude, setExclude] = useState(leftOut.length > 0);
+  useEffect(() => { if (leftOut.length) setExclude(true); }, [leftOut.length]);
   const category = params.get("category");
   // an older link may say ?month=2026-10: that's just the 1st to the 31st
   const month = params.get("month") ?? "";
@@ -97,6 +100,7 @@ export default function Transactions() {
   function clearAll() {
     const p = new URLSearchParams(params);
     FILTER_KEYS.forEach((k) => p.delete(k));
+    setExclude(false);
     setParams(p);
   }
 
@@ -104,6 +108,7 @@ export default function Transactions() {
     const p = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
     if (status) p.set("status", status);
     if (accountIds.length) p.set("accounts", accountIds.join(","));
+    if (leftOut.length) p.set("exclude_accounts", leftOut.join(","));
     if (category) p.set("categories", category);
     if (from) p.set("date_from", from);
     if (to) p.set("date_to", to);
@@ -159,7 +164,13 @@ export default function Transactions() {
           placeholder="Search payee, description, amount… (Enter)" style={{ flex: 1, minWidth: 200 }} />
       </div>
       <div className="filters">
-        <AccountMultiSelect value={accountIds} onChange={(ids) => setParam("account", ids.length ? ids.join(",") : null)} style={{ width: 230 }} />
+        <AccountMultiSelect value={exclude ? leftOut : accountIds} exclude={exclude} style={{ width: 230 }}
+          onChange={(ids) => setMany({ [exclude ? "xaccount" : "account"]: ids.length ? ids.join(",") : null, [exclude ? "account" : "xaccount"]: null })}
+          onExcludeChange={(x) => {  // keep what was ticked, now meaning the other thing
+            const ids = (exclude ? leftOut : accountIds).join(",") || null;
+            setExclude(x);
+            setMany({ account: x ? null : ids, xaccount: x ? ids : null });
+          }} />
         <span className="row" style={{ gap: 6 }}>
           <span className="mut small">From</span><DateBox value={from} onChange={(v) => setRange(v, to || null)} title="From this day (included)" />
           <span className="mut small">to</span><DateBox value={to} onChange={(v) => setRange(from || null, v)} title="Up to this day (included)" />
