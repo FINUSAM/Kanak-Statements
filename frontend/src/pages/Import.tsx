@@ -281,8 +281,9 @@ function Wizard({ upload, onBack, onSaved, busy }: { upload: Upload; onBack: () 
   if (!grid) return <div className="card">This file has no readable sheet.</div>;
   return (
     <section className="card">
-      <h2>Map columns</h2>
-      <p className="small mut" style={{ marginTop: -6 }}>Click a row number to mark the <b>header row</b>. Pick what each column means. Everything above the header is ignored; rows without a valid date are skipped.</p>
+      <div className="row"><h2 style={{ margin: 0 }}>Map columns</h2><span className="spacer" />
+        <Link className="small" to="/formats" target="_blank" title="Opens in a new tab, so this one keeps your work">See how the built-in formats are set up ↗</Link></div>
+      <p className="small mut" style={{ marginTop: 4 }}>Click a row number to mark the <b>header row</b>. Pick what each column means. Everything above the header is ignored; rows without a valid date are skipped.</p>
       {upload.file_kind === "pdf" && (
         <div className="banner" style={{ marginBottom: 10 }}>
           <div><b>PDF:</b> each line of the PDF is a row here and each separate piece of text is a cell, so cells may not line up yet.

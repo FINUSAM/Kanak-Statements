@@ -242,3 +242,11 @@ td.pick input,th.pick input{cursor:pointer;margin:0}
 tr.picked td{background:var(--blue-soft)}
 tr.click.picked:hover td{background:var(--blue-soft)}
 .banner.bulk{background:var(--panel);border-color:var(--ink)}
+/* bank formats: every setting in words, side-by-side comparison, raw settings */
+.spec-table td{vertical-align:top}
+.spec-table td{overflow-wrap:anywhere}
+.spec-table td.mono{white-space:pre-wrap}
+.spec-table tr.spec-group td{font-weight:700;color:var(--ink);padding-top:12px;border-bottom:1px solid var(--line)}
+.spec-table.compare tr.diff td{background:var(--brand-soft)}
+.spec-table.compare tr.diff td:first-child{box-shadow:inset 3px 0 0 var(--brand)}
+.spec-json{background:var(--input);border:1px solid var(--line);border-radius:8px;padding:10px;max-height:60vh;overflow:auto;font-family:Consolas,"Cascadia Mono",monospace;font-size:12px;white-space:pre-wrap;word-break:break-all;margin:0}
