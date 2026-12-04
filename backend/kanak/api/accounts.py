@@ -1,11 +1,11 @@
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from .. import reports
+from .. import activity, ledger, reports
 from ..db import get_session
 from ..models import ACCOUNT_KINDS, Account, ImportBatch, Line, Payee, Transaction
 from . import account_paths
@@ -66,7 +66,7 @@ def _check_parent(s: Session, parent_id: int) -> Account:
 
 
 @router.post("/accounts")
-def create(body: AccountIn, s: Session = Depends(get_session)):
+def create(body: AccountIn, response: Response, s: Session = Depends(get_session)):
     name = body.name.strip()
     if not name:
         raise HTTPException(400, "Name is required")
@@ -79,15 +79,32 @@ def create(body: AccountIn, s: Session = Depends(get_session)):
     if kind == "person" and parent.root_type != "asset":
         raise HTTPException(400, "People belong under Assets")
     acc = Account(name=name, parent_id=parent.id, root_type=parent.root_type, kind=kind, is_group=body.is_group,
-                  last4=(body.last4 or None), opening_balance=body.opening_balance, opening_date=body.opening_date,
+                  last4=(body.last4 or None),
                   sort_order=(s.scalar(select(func.max(Account.sort_order)).where(Account.parent_id == parent.id)) or 0) + 1)
+    if body.opening_balance and (body.is_group or acc.root_type not in ledger.OPENING_ROOTS):
+        raise HTTPException(400, "Only accounts you hold or owe money in (assets and liabilities) have an opening balance")
     s.add(acc)
     s.commit()
+    if body.opening_balance:
+        _set_opening(s, response, acc, body.opening_balance, body.opening_date)
     return {"id": acc.id}
 
 
+def _set_opening(s: Session, response: Response, acc: Account, amount: int, when: date | None) -> None:
+    """The opening balance is an entry against Equity › Opening balances, so it shows in Activity and can be undone."""
+    current = ledger.opening_of(s, acc.id)
+    when = when or current[1]  # a new amount alone keeps the date it had (or stays undated)
+    if (amount, when) == current or (amount == 0 == current[0]):
+        return
+    with activity.tracked(s, response, "Opening balance changed" if current[0] else "Opening balance set") as _t:
+        ledger.set_opening(s, acc, amount, when)
+        if not amount:
+            _t.title = "Opening balance removed"
+        s.commit()
+
+
 @router.patch("/accounts/{acc_id}")
-def update_account(acc_id: int, body: AccountPatch, s: Session = Depends(get_session)):
+def update_account(acc_id: int, body: AccountPatch, response: Response, s: Session = Depends(get_session)):
     acc = s.get(Account, acc_id)
     if not acc:
         raise HTTPException(404, "Account not found")
@@ -109,10 +126,6 @@ def update_account(acc_id: int, body: AccountPatch, s: Session = Depends(get_ses
         acc.parent_id = parent.id
     if body.last4 is not None:
         acc.last4 = body.last4 or None
-    if body.opening_balance is not None:
-        acc.opening_balance = body.opening_balance
-    if body.opening_date is not None:
-        acc.opening_date = body.opening_date
     if body.kind is not None and not acc.is_group and not acc.system:
         acc.kind = body.kind
     if body.archived is not None:
@@ -120,6 +133,9 @@ def update_account(acc_id: int, body: AccountPatch, s: Session = Depends(get_ses
     if body.forget_file_password:
         acc.file_password = None
     s.commit()
+    if body.opening_balance is not None or body.opening_date is not None:
+        amount = body.opening_balance if body.opening_balance is not None else ledger.opening_of(s, acc.id)[0]
+        _set_opening(s, response, acc, amount, body.opening_date)
     return {"ok": True}
 
 
@@ -132,12 +148,18 @@ def delete_account(acc_id: int, s: Session = Depends(get_session)):
         raise HTTPException(400, "System accounts cannot be deleted")
     if s.scalars(select(Account.id).where(Account.parent_id == acc.id).limit(1)).first():
         raise HTTPException(409, "This group is not empty")
-    used = s.scalars(select(Line.id).where(Line.account_id == acc.id).limit(1)).first() or \
+    # its own opening balance doesn't count: deleting the account removes that entry too
+    own = ledger.opening_entry(s, acc.id)
+    used = s.scalars(select(Line.id).where(Line.account_id == acc.id,
+                                           Line.transaction_id != (own.id if own else -1)).limit(1)).first() or \
         s.scalars(select(Transaction.id).where(Transaction.source_account_id == acc.id).limit(1)).first()
     if used:
         raise HTTPException(409, "This account has transactions; archive it instead")
     s.execute(update(ImportBatch).where(ImportBatch.account_id == acc.id).values(account_id=None))
     s.execute(update(Payee).where(Payee.account_id == acc.id).values(account_id=None))
+    if own is not None:
+        s.delete(own)
+        s.flush()
     s.delete(acc)
     s.commit()
     return {"ok": True}

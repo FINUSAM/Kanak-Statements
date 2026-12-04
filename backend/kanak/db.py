@@ -26,6 +26,8 @@ ADDED_COLUMNS = [
     # when a line was assigned; existing lines take their transaction's import/entry time
     ("lines", "created_at", "DATETIME",
      "UPDATE lines SET created_at = (SELECT created_at FROM transactions WHERE transactions.id = lines.transaction_id)"),
+    # an account's opening balance is a real entry against Equity › Opening balances (ledger.move_openings_to_entries)
+    ("transactions", "opening_for", "INTEGER REFERENCES accounts(id)", None),
 ]
 
 

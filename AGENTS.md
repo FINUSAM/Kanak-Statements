@@ -25,6 +25,7 @@ Follow [`docs/agents/import-formats.md`](docs/agents/import-formats.md). The hum
 ## Conventions
 
 - Ledger sign: positive means money into the account. Liabilities, such as cards, are negative when you owe.
+- Double entry everywhere: every balance comes from lines, and every entry's lines add up to zero. Nothing adds to a balance from anywhere else. An account's opening balance is an entry against Equity › Opening balances (`ledger.set_opening`, marked by `Transaction.opening_for`). The Health list shows "Books are off by ₹X" if anything stops balancing.
 - Schema changes: add columns through `db.ADDED_COLUMNS`. Existing databases are migrated at start-up.
 - Built-in formats are versioned by `key` + `version`. Change behaviour by adding a new version, never by editing the old one in place.
 - Endpoints that change transactions, rules, payees or aliases run inside `activity.tracked(s, response, "Title")`. That records the change for the Activity page and the Undo pop-up (`backend/kanak/activity.py`). Add it to any new endpoint of that kind.

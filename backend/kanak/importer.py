@@ -353,7 +353,8 @@ def _refresh_opening(s: Session, account: Account, also_from: tuple = ()) -> boo
         ImportBatch.account_id == account.id, ImportBatch.status == "committed", ImportBatch.period_from.is_not(None))
         .order_by(ImportBatch.period_from, ImportBatch.id)))
     from_statements = {b.opening_balance for b in batches if b.opening_balance is not None} | set(also_from) | {0}
-    if (account.opening_balance or 0) not in from_statements:
+    current = ledger.opening_of(s, account.id)
+    if current[0] not in from_statements:
         return False
     if not batches:
         new, when = 0, None
@@ -361,9 +362,9 @@ def _refresh_opening(s: Session, account: Account, also_from: tuple = ()) -> boo
         return False
     else:
         new, when = batches[0].opening_balance, batches[0].period_from - timedelta(days=1)
-    if (account.opening_balance or 0, account.opening_date) == (new, when):
+    if current == (new, when) or (current[0] == new == 0):
         return False
-    account.opening_balance, account.opening_date = new, when
+    ledger.set_opening(s, account, new, when)
     return True
 
 
@@ -406,7 +407,7 @@ def commit(s: Session, batch: ImportBatch) -> dict:
     batch.opening_balance, batch.closing_balance = preview["opening_balance"], preview["closing_balance"]
     s.flush()
     if _refresh_opening(s, account):
-        notes.append(f"Opening balance set to {fmt_inr(account.opening_balance)} from the earliest statement")
+        notes.append(f"Opening balance set to {fmt_inr(ledger.opening_of(s, account.id)[0])} from the earliest statement")
     s.commit()
     return {
         "batch_id": batch.id, "imported": len(new_rows), "duplicates_skipped": preview["rows_duplicate"],

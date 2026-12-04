@@ -29,6 +29,7 @@ def account_tree(s: Session, month: str | None = None, include_archived: bool = 
     bal = ledger.balances(s)
     start, end = month_bounds(month)
     act = ledger.balances(s, start=start, end=end, include_opening=False)
+    opening = ledger.openings(s)
     last_import = {acc_id: (pf, pt) for acc_id, pf, pt in s.execute(
         select(ImportBatch.account_id, func.min(ImportBatch.period_from), func.max(ImportBatch.period_to))
         .where(ImportBatch.status == "committed").group_by(ImportBatch.account_id))}
@@ -36,7 +37,8 @@ def account_tree(s: Session, month: str | None = None, include_archived: bool = 
         "id": a.id, "name": a.name, "parent_id": a.parent_id, "root_type": a.root_type, "kind": a.kind,
         "is_group": a.is_group, "system": a.system, "archived": a.archived, "last4": a.last4,
         "has_file_password": bool(a.file_password),
-        "opening_balance": a.opening_balance, "opening_date": a.opening_date.isoformat() if a.opening_date else None,
+        "opening_balance": opening.get(a.id, (0, None))[0],
+        "opening_date": opening[a.id][1].isoformat() if opening.get(a.id, (0, None))[1] else None,
         "balance": ledger.natural(a.root_type, bal.get(a.id, 0)),
         "activity": ledger.natural(a.root_type, act.get(a.id, 0)),
         "imported_to": last_import.get(a.id, (None, None))[1].isoformat() if last_import.get(a.id, (None, None))[1] else None,
@@ -253,6 +255,7 @@ def card_status(s: Session, acc: Account, last: ImportBatch | None) -> dict | No
 
 def health(s: Session, accounts: dict, bal: dict) -> list[dict]:
     from .api import account_labels
+    from .money import fmt_inr
     labels = account_labels(s)
     items = []
     batches = list(s.scalars(select(ImportBatch).where(ImportBatch.status == "committed").order_by(ImportBatch.account_id, ImportBatch.period_from)))
@@ -310,6 +313,15 @@ def health(s: Session, accounts: dict, bal: dict) -> list[dict]:
     if pending:
         items.append({"level": "warn", "title": f"{pending} transfer(s) need an account",
                       "detail": "Rules spotted card payments or transfers; pick which account they went to."})
+    # double entry: every entry's lines add up to zero, so all balances together do too
+    off, uneven = ledger.books_off_by(s)
+    if off or uneven:
+        items.append({"level": "bad", "title": f"Books are off by {fmt_inr(off)}",
+                      "detail": "Every entry should have two sides that add up to zero"
+                                + (f"; these don't: #{', #'.join(map(str, uneven[:10]))}" if uneven else "") + "."})
+    else:
+        items.append({"level": "ok", "title": "Books balance",
+                      "detail": "Every entry's two sides add up, so everything you have equals what you owe plus your equity."})
     order = {"bad": 0, "warn": 1, "ok": 2}
     return sorted(items, key=lambda i: order[i["level"]])
 
@@ -326,8 +338,7 @@ def people(s: Session) -> list[dict]:
 def person_history(s: Session, account_id: int) -> list[dict]:
     q = (select(Line, Transaction).join(Transaction, Transaction.id == Line.transaction_id)
          .where(Line.account_id == account_id).order_by(Transaction.date, Transaction.seq, Transaction.id))
-    acc = s.get(Account, account_id)
-    run = acc.opening_balance if acc else 0
+    run = 0
     out = []
     from .api import account_labels
     accounts = account_labels(s)
@@ -387,7 +398,7 @@ def _unchecked(s: Session, accounts: dict, bal: dict, by_acc: dict, labels: dict
     # every line into an account that came from somewhere else (another account's statement, or a manual entry)
     q = (select(Line.account_id, Transaction.date, Line.amount)
          .join(Transaction, Transaction.id == Line.transaction_id)
-         .where(Line.is_source.is_(False)))
+         .where(Line.is_source.is_(False), Transaction.opening_for.is_(None)))
     others: dict[int, list] = {}
     for acc_id, d, amt in s.execute(q):
         others.setdefault(acc_id, []).append((d, amt))
@@ -422,7 +433,7 @@ def _unchecked(s: Session, accounts: dict, bal: dict, by_acc: dict, labels: dict
             # that old balance is paid after the first statement starts.
             first = min((b for b in by_acc[a.id] if b.period_from), key=lambda b: (b.period_from, b.id), default=None)
             since = min((d for i, d in bank_from.items() if i != a.id and d), default=None)
-            if (first and first.opening_balance and since and a.opening_balance == first.opening_balance
+            if (first and first.opening_balance and since and ledger.opening_of(s, a.id)[0] == first.opening_balance
                     and first.period_from > since + timedelta(days=SLACK_DAYS)):
                 items.append({"level": "warn", "title": f"{labels[a.id]}: starts with a balance from earlier",
                               "detail": f"Its first statement ({first.period_from:%d %b %Y}) opens at "
@@ -465,7 +476,14 @@ def account_ledger(s: Session, account_id: int, date_from: date | None = None, d
     ids = descendants(s, account_id)
     sign = -1 if acc.root_type in ("liability", "income", "equity") else 1
     labels = account_labels(s)
-    opening_bal = sum(a.opening_balance or 0 for a in s.scalars(select(Account).where(Account.id.in_(ids))))
+    # With no start date, the accounts' own opening balance entries make up the opening (not rows)
+    folded = set()
+    opening_bal = 0
+    if not date_from:
+        for t in s.scalars(select(Transaction).where(Transaction.opening_for.in_(ids))):
+            if date_to is None or t.date <= date_to:
+                folded.add(t.id)
+                opening_bal += sum(l.amount for l in t.lines if l.account_id in ids)
     if date_from:
         opening_bal += s.scalar(select(func.coalesce(func.sum(Line.amount), 0)).join(Transaction, Transaction.id == Line.transaction_id)
                                 .where(Line.account_id.in_(ids), Transaction.date < date_from)) or 0
@@ -477,6 +495,8 @@ def account_ledger(s: Session, account_id: int, date_from: date | None = None, d
         q = q.where(Transaction.date <= date_to)
     run, rows, money_in, money_out = opening_bal, [], 0, 0
     for t in s.scalars(q):
+        if t.id in folded:
+            continue
         mine = [l for l in t.lines if l.account_id in ids]
         amount = sum(l.amount for l in mine)
         if amount == 0:

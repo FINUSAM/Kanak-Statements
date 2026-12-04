@@ -30,7 +30,7 @@ def txn_out(t: Transaction, paths: dict, rule_names: dict) -> dict:
         "statement_balance": t.statement_balance,
         "status": t.status, "categorized_by": t.categorized_by,
         "rule": rule_names.get(t.rule_id) if t.rule_id else None,
-        "linked_to_id": t.linked_to_id, "batch_id": t.batch_id, "notes": t.notes,
+        "linked_to_id": t.linked_to_id, "batch_id": t.batch_id, "notes": t.notes, "opening_for": t.opening_for,
         "lines": [{"id": l.id, "account_id": l.account_id, "account": short_path(paths[l.account_id]),
                    "amount": l.amount, "memo": l.memo, "is_source": l.is_source} for l in t.lines],
         "counter_count": len(counters),
@@ -94,6 +94,9 @@ def list_txns(account_id: int | None = None, accounts: str | None = None, exclud
                .where(Line.transaction_id == Transaction.id, Account.kind.in_(STATEMENT_KINDS + ("cash",)))
                .correlate(Transaction).scalar_subquery())
         amt = case((Transaction.source_account_id.is_not(None), Transaction.source_amount), else_=own)
+    # an opening balance isn't something that happened: listed only when you look at Opening balances itself
+    if system_account(s, "Opening balances").id not in chosen:
+        query = query.where(Transaction.opening_for.is_(None))
     left_out = _with_children(s, _ids(exclude_accounts))
     if left_out:
         query = query.where(Transaction.id.not_in(select(Line.transaction_id).where(Line.account_id.in_(left_out))))
@@ -335,6 +338,8 @@ def delete_manual(tid: int, response: Response, s: Session = Depends(get_session
             raise HTTPException(404, "Transaction not found")
         if t.source_account_id:
             raise HTTPException(400, "Statement rows can't be deleted one by one; undo the import instead")
+        if t.opening_for:
+            raise HTTPException(400, "This is an account's opening balance; set it to zero in that account's settings instead")
         s.delete(t)
         s.commit()
         return {"ok": True}

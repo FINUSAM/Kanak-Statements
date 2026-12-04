@@ -35,6 +35,8 @@ class Account(Base):
     system: Mapped[bool] = mapped_column(Boolean, default=False)  # fixed roots + internal accounts
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
     last4: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    # Old, one-sided opening balance: only read at start-up to turn it into an entry (an account's opening
+    # balance is now a transaction with opening_for set; see ledger.set_opening). Always 0 / None after that.
     opening_balance: Mapped[int] = mapped_column(Integer, default=0)
     opening_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     default_format_id: Mapped[int | None] = mapped_column(ForeignKey("statement_formats.id"), nullable=True)
@@ -155,6 +157,8 @@ class Transaction(Base):
     rule_id: Mapped[int | None] = mapped_column(ForeignKey("rules.id", ondelete="SET NULL"), nullable=True)
     linked_to_id: Mapped[int | None] = mapped_column(ForeignKey("transactions.id"), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # set on an account's opening balance entry (the account vs Equity › Opening balances); one per account
+    opening_for: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     lines: Mapped[list["Line"]] = relationship(back_populates="txn", cascade="all, delete-orphan", order_by="Line.id")

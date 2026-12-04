@@ -432,6 +432,10 @@ function TxnDrawer({ txn, onClose, onChanged, onNote }: { txn: Txn; onClose: () 
           <p>This row is the other side of a confirmed transfer (#{txn.linked_to_id}), so it isn't counted twice.</p>
           <button className="btn" onClick={() => act(() => post(`/transactions/${txn.id}/unlink`))}>Unlink</button>
         </div>
+      ) : txn.opening_for ? (
+        <p className="small">This is the opening balance of <b>{txn.lines.find((l) => l.account_id === txn.opening_for)?.account}</b>:
+          what it held (or owed) before your records of it begin, against Equity › Opening balances. Change it in that
+          account's settings on the <Link to="/accounts">Accounts</Link> page, or from its first statement.</p>
       ) : txn.is_manual ? (
         <>
           <ManualEntry initial={txn} onSaved={onChanged} />

@@ -62,6 +62,7 @@ export interface Txn {
   description: string; raw_description: string; type_code: string | null; ref: string | null; upi: string | null;
   amount: number; is_manual: boolean; statement_balance: number | null; status: string; categorized_by: string | null;
   rule: string | null; linked_to_id: number | null; batch_id: number | null; notes: string | null;
+  opening_for?: number | null;  // set on an account's opening balance entry
   lines: TxnLine[]; counter_count: number;
   /** Only when the list is filtered to an account this entry didn't come from: the entry from that account's side. */
   seen_from?: { account_id: number; account_ids: number[]; account: string; amount: number; from: string | null };

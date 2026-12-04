@@ -42,7 +42,7 @@ def person_ledger(s: Session, acc: Account, fmt: str) -> tuple[bytes, str, str]:
     """Returns (file bytes, file name, media type). Positive change = they owe you more."""
     label = person_label(s, acc)
     rows = reports.person_history(s, acc.id)
-    opening = acc.opening_balance or 0
+    opening = 0  # an opening balance is one of the rows (an entry against Equity › Opening balances)
     closing = rows[-1]["balance"] if rows else opening
     stem = re.sub(r"[^\w .-]+", "-", label.replace(" › ", " - ")).strip() or "person"
     stem = f"{stem} ledger {date.today().isoformat()}"

@@ -10,7 +10,7 @@ from .api import activity as activity_api
 from .db import Base, SessionLocal, add_missing_columns, engine
 from .formats import sync_builtin_formats
 from .importer import ImportError_
-from .ledger import LedgerError
+from .ledger import LedgerError, move_openings_to_entries
 from .readers import ReadError
 from .seed import seed_defaults, sync_builtin_templates
 
@@ -22,6 +22,7 @@ def init_db(eng=None, session_factory=None) -> None:
         seed_defaults(s)
         sync_builtin_formats(s)
         sync_builtin_templates(s)
+        move_openings_to_entries(s)
 
 
 @asynccontextmanager

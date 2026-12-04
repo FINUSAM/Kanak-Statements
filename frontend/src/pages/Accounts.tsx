@@ -108,11 +108,9 @@ export default function Accounts() {
   const total = (t: RootType) => root(t).reduce((s, n) => s + n.balance, 0);
   const flow = (t: RootType) => root(t).reduce((s, n) => s + n.activity, 0);
   // Assets = what you owe + equity + what you've earned minus spent so far (income and expenses aren't closed
-  // into equity) + the starting balances your accounts were given (an opening balance has no other side)
+  // into equity). Opening balances are entries against Equity › Opening balances, so equity includes them.
   const assets = total("asset"), owed = -total("liability"), equity = total("equity");
   const result = total("income") - total("expense");
-  const openings = (ns: AccountNode[]): number => ns.reduce((s, n) => s + (n.is_group ? openings(n.children) : n.opening_balance || 0), 0);
-  const starting = openings([...root("asset"), ...root("liability")]);
   const earned = flow("income"), spent = flow("expense");
 
   const subGroups = (ns: AccountNode[], depth = 0): number[] =>
@@ -173,15 +171,9 @@ export default function Accounts() {
         <>
           <div className="grid two sheet">
             {side("What you have", root("asset"), "sheet", false, foot("Total", assets, "sheet"))}
-            {side("What you owe & equity", [...root("liability"), ...root("equity")], "sheet", true, foot("Total", owed + equity + starting + result, "sheet"),
+            {side("What you owe & equity", [...root("liability"), ...root("equity")], "sheet", true, foot("Total", owed + equity + result, "sheet"),
               needle ? undefined : (
                 <>
-                  {starting !== 0 && (
-                    <tr className="root" title="The balances your bank and card accounts started with (from your earliest statements, or typed in on this page)">
-                      <td style={{ paddingLeft: 8 }}><span className="car" />Starting balances</td><td className="num mut">—</td>
-                      <td className={`num ${starting < 0 ? "neg" : ""}`}>{inr(starting)}</td>
-                    </tr>
-                  )}
                   <tr className="root" title="Income minus expenses since your records begin">
                     <td style={{ paddingLeft: 8 }}><span className="car" />Earned − spent so far</td><td className="num mut">{earned - spent ? inr(earned - spent) : "—"}</td>
                     <td className={`num ${result < 0 ? "neg" : ""}`}>{inr(result)}</td>
