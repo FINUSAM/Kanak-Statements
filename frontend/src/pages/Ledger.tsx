@@ -67,7 +67,7 @@ export default function LedgerPage() {
           <div className="card tile"><div className="l">Closing{led.to ? ` · ${fdate(led.to, true)}` : ""}</div><div className="v">{inr(led.closing)}</div>
             <div className="s">{led.count} entr{led.count === 1 ? "y" : "ies"}</div></div>
         </div>
-        {led.flipped && <p className="small mut" style={{ marginTop: 0 }}>Shown the way the Accounts page shows it: + means {up.toLowerCase()}, − means {down.toLowerCase()}.</p>}
+        {led.flipped && <p className="small mut" style={{ marginTop: 0 }}>Shown the way Reports shows it: + means {up.toLowerCase()}, − means {down.toLowerCase()}.</p>}
         <div className="card fit-scroll" style={{ padding: "0 6px 6px" }} ref={tableRef}>
           <table className="sticky-head">
             <thead><tr><th>Date</th><th>What</th><th>Against</th>{led.is_group && <th>Account</th>}<th className="num">Change</th><th className="num">Balance</th></tr></thead>

@@ -10,7 +10,7 @@ from .test_flow import AUG, OPENING, run_import, upload
 
 
 def books(client) -> tuple[bool, dict]:
-    """(do the books balance, {root type: balance as the Accounts page shows it})"""
+    """(do the books balance, {root type: balance as Reports shows it})"""
     roots = {n["root_type"]: n["balance"] for n in client.get("/api/accounts").json()}
     health = client.get("/api/dashboard").json()["health"]
     ok = any(h["title"] == "Books balance" for h in health) and not any(h["title"].startswith("Books are off") for h in health)

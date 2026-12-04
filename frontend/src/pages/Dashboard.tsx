@@ -32,7 +32,7 @@ export default function Dashboard() {
       {noData && (
         <div className="card" style={{ marginBottom: 16 }}>
           <h2>Welcome to Kanak</h2>
-          <p className="mut" style={{ margin: 0 }}>Start by adding your bank accounts on the <Link to="/accounts">Accounts</Link> page, then <Link to="/import">import a statement</Link>.</p>
+          <p className="mut" style={{ margin: 0 }}>Start by adding your bank accounts on the <Link to="/reports">Reports</Link> page, then <Link to="/import">import a statement</Link>.</p>
         </div>
       )}
 

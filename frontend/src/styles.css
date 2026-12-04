@@ -14,6 +14,7 @@ a{color:var(--blue)}
 .side a.active{background:var(--brand);color:#231600;font-weight:600}
 .side .cnt{margin-left:auto;background:#2b3343;color:#fff;border-radius:10px;font-size:11px;padding:0 7px}
 .side a.active .cnt{background:#00000022;color:#231600}
+.nav-sec{font-size:11px;text-transform:uppercase;letter-spacing:.6px;color:#7d8798;padding:14px 10px 4px}
 .theme{margin-top:auto;display:flex;background:#1f2633;border-radius:8px;padding:3px;gap:2px}
 .theme button{flex:1;border:0;background:none;color:#9aa3b2;font:inherit;font-size:12px;padding:5px 4px;border-radius:6px;cursor:pointer;white-space:nowrap}
 .theme button:hover{color:#fff}
@@ -69,6 +70,8 @@ input[type=checkbox]{padding:0}
 .two{grid-template-columns:1.4fr 1fr}
 .people-list{padding:8px;position:sticky;top:16px;display:flex;flex-direction:column;gap:6px}
 .people-search{width:100%;flex-shrink:0}
+.people-sort{flex-shrink:0;gap:8px;align-items:center}
+.people-sort .tabs button{padding:3px 10px}
 .people-scroll{overflow-y:auto;min-height:0;flex:1;margin-right:-4px;padding-right:4px}
 /* slim scrollbars that follow the theme */
 .people-scroll,.drawer,.box,.acs-list,.scroll,.fit-scroll{scrollbar-width:thin;scrollbar-color:var(--line) transparent}
@@ -78,8 +81,8 @@ table.sticky-head thead th{position:sticky;top:0;background:var(--panel);z-index
 textarea.note-input{font-family:inherit;font-size:13px;resize:vertical}
 @media (max-width:1000px){.two{grid-template-columns:1fr}}
 .tabs{display:flex;border:1px solid var(--line);border-radius:7px;overflow:hidden;background:var(--panel);width:fit-content}
-.tabs button{border:0;background:none;padding:6px 12px;font:inherit;cursor:pointer;color:var(--ink)}
-.tabs button.on{background:var(--ink);color:var(--on-ink)}
+.tabs button,.tabs a{border:0;background:none;padding:6px 12px;font:inherit;cursor:pointer;color:var(--ink);text-decoration:none}
+.tabs button.on,.tabs a.on{background:var(--ink);color:var(--on-ink)}
 .utabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:16px}
 .utabs button{border:0;background:none;padding:8px 14px;font:inherit;cursor:pointer;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}
 .utabs button.on{color:var(--ink);border-color:var(--ink);font-weight:600}
@@ -164,7 +167,7 @@ tr.dup td{color:var(--meta-ink)}
 .pg{border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:10px}
 .lines-table td{padding:5px 4px;border:0}
 .lines-table input{width:120px;text-align:right}
-@media (max-width:860px){.app{flex-direction:column}.side{width:auto;height:auto;position:static;display:flex;flex-direction:row;overflow-x:auto;padding:10px;gap:4px}.theme{margin:0 0 0 auto;flex-shrink:0}.logo{padding:6px 10px}.side a{white-space:nowrap}main{padding:16px}}
+@media (max-width:860px){.app{flex-direction:column}.side{width:auto;height:auto;position:static;display:flex;flex-direction:row;overflow-x:auto;padding:10px;gap:4px}.theme{margin:0 0 0 auto;flex-shrink:0}.logo{padding:6px 10px}.side a{white-space:nowrap}.nav-sec{display:none}main{padding:16px}}
 
 /* searchable account picker */
 .acs{position:relative;display:inline-block;min-width:180px;vertical-align:middle}

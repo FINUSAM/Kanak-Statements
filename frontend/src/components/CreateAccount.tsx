@@ -9,7 +9,7 @@ const ROOT_KINDS: Record<string, string[]> = {
   income: ["category"], expense: ["category"], equity: ["category"],
 };
 
-/** The "New group or account" dialog, used by the Accounts page and by every account picker. */
+/** The "New group or account" dialog, used by the Reports pages and by every account picker. */
 export function CreateAccountModal({ parentId, initialName = "", onClose, onDone }: {
   parentId?: number | null; initialName?: string; onClose: () => void; onDone: (id: number, isGroup: boolean) => void;
 }) {

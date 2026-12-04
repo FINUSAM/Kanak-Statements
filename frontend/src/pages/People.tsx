@@ -12,6 +12,16 @@ function Status({ b }: { b: number }) {
   return b > 0 ? <span className="pos">owes you</span> : b < 0 ? <span className="neg">you owe</span> : <span className="mut">settled</span>;
 }
 
+// Kept in this browser only: the person you last opened, and how the list is sorted
+const LAST = "kanak.people.last", SORT = "kanak.people.sort";
+type Sort = { by: "name" | "amount"; desc: boolean };
+function readStore<T>(key: string, fallback: T): T {
+  try { const v = JSON.parse(localStorage.getItem(key) ?? "null"); return v ?? fallback; } catch { return fallback; }
+}
+function writeStore(key: string, v: unknown) {
+  try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* private window: not kept */ }
+}
+
 export default function People() {
   const { data: people, error, reload } = useAsync(() => get("/people"), []);
   // the chosen person lives in the address bar (?person=12), so a reload or the back button keeps them
@@ -21,14 +31,20 @@ export default function People() {
     const p = new URLSearchParams(params);
     p.set("person", String(id));
     setParams(p, { replace });
+    writeStore(LAST, id);
   };
   const [adding, setAdding] = useState(false);
   const [entry, setEntry] = useState(false);
-
-  useEffect(() => {
-    if (people && people.length && !people.some((p: any) => p.id === sel)) setSel(people[0].id, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [people, sel]);
+  const [sort, setSortState] = useState<Sort>(() => {
+    const s = readStore<Sort | null>(SORT, null);
+    return s && (s.by === "name" || s.by === "amount") ? { by: s.by, desc: !!s.desc } : { by: "name", desc: false };
+  });
+  // picking the same sort again turns it round; a new one starts A–Z, or biggest owed to you first
+  const sortBy = (by: Sort["by"]) => {
+    const next = { by, desc: sort.by === by ? !sort.desc : by === "amount" };
+    setSortState(next);
+    writeStore(SORT, next);
+  };
   const active = (people ?? []).filter((p: any) => !p.archived);
   const owed = active.filter((p: any) => p.balance > 0).reduce((s: number, p: any) => s + p.balance, 0);
   const owe = -active.filter((p: any) => p.balance < 0).reduce((s: number, p: any) => s + p.balance, 0);
@@ -37,11 +53,24 @@ export default function People() {
   // "Uppa › General" for people inside a group, so two "General"s can be told apart
   const labels = new Map(accounts.map((a) => [a.id, personLabel(a)]));
   const label = (p: any): string => labels.get(p.id) ?? p.name;
-  const sorted = [...active].sort((a: any, b: any) => label(a).localeCompare(label(b), undefined, { sensitivity: "base" }));
+  const byName = (a: any, b: any) => label(a).localeCompare(label(b), undefined, { sensitivity: "base" });
+  const sorted = [...active].sort((a: any, b: any) => {
+    const d = sort.by === "amount" ? a.balance - b.balance || byName(a, b) : byName(a, b);
+    return sort.desc ? -d : d;
+  });
   const needle = q.trim().toLowerCase();
   const shown = needle ? sorted.filter((p: any) => label(p).toLowerCase().includes(needle)) : sorted;
   const person = active.find((p: any) => p.id === sel);
   const listRef = useFitToWindow<HTMLDivElement>(active.length > 0);
+
+  // No one chosen in the address bar (or they're gone): open the person you last looked at, else the top of the list
+  useEffect(() => {
+    if (!people || !active.length || active.some((p: any) => p.id === sel)) return;
+    const last = readStore<number | null>(LAST, null);
+    setSel(active.some((p: any) => p.id === last) ? last! : sorted[0].id, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [people, sel]);
+  const arrow = (by: Sort["by"]) => (sort.by === by ? (sort.desc ? " ↓" : " ↑") : "");
 
   return (
     <>
@@ -62,6 +91,14 @@ export default function People() {
           <div className="card people-list" ref={listRef}>
             <input className="people-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Search ${active.length} people…`}
               onKeyDown={(e) => { if (e.key === "Escape") setQ(""); if (e.key === "Enter" && shown.length) setSel(shown[0].id); }} />
+            <div className="row small people-sort">
+              <span className="mut">Sort</span>
+              <div className="tabs">
+                <button className={sort.by === "name" ? "on" : ""} onClick={() => sortBy("name")} title="Click again to turn it round">Name{arrow("name")}</button>
+                <button className={sort.by === "amount" ? "on" : ""} onClick={() => sortBy("amount")}
+                  title="Most owed to you first, most you owe last. Click again to turn it round">Amount{arrow("amount")}</button>
+              </div>
+            </div>
             <div className="people-scroll">
             {shown.map((p: any) => (
               <div key={p.id} className={`person${p.id === sel ? " on" : ""}`} onClick={() => setSel(p.id)}>

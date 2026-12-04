@@ -465,7 +465,7 @@ def account_ledger(s: Session, account_id: int, date_from: date | None = None, d
     """Entries of one account (or a group: all accounts under it) between two dates, oldest first, with the
     balance before the first one, after each one and at the end.
 
-    Shown the way the Accounts page shows it: for what you owe (liabilities), what you earned (income)
+    Shown the way Reports shows it: for what you owe (liabilities), what you earned (income)
     and equity, a rise is positive, so a card's balance is what you owe and an income account counts up.
     One row per transaction; money moving between two accounts inside the group nets out and is left out.
     """

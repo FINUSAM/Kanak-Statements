@@ -1,13 +1,13 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter, NavLink, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, NavLink, Route, Routes } from "react-router-dom";
 import { useEffect, useState } from "react";
 import "./styles.css";
 import { get } from "./api";
 import Dashboard from "./pages/Dashboard";
 import Transactions from "./pages/Transactions";
 import ImportPage from "./pages/Import";
-import Accounts from "./pages/Accounts";
+import Reports from "./pages/Reports";
 import People from "./pages/People";
 import LedgerPage from "./pages/Ledger";
 import Rules from "./pages/Rules";
@@ -51,14 +51,17 @@ function Nav() {
   return (
     <nav className="side">
       <div className="logo">Kan<b>ak</b></div>
+      {/* what you look at every day, then what brings data in, then the history of changes */}
       <NavLink to="/" end>Dashboard</NavLink>
       <NavLink to="/transactions">Transactions {review ? <span className="cnt">{review}</span> : null}</NavLink>
-      <NavLink to="/import">Import</NavLink>
-      <NavLink to="/accounts">Accounts</NavLink>
-      <NavLink to="/ledger">Ledger</NavLink>
       <NavLink to="/people">People</NavLink>
+      <NavLink to="/reports">Reports</NavLink>
+      <NavLink to="/ledger">Ledger</NavLink>
+      <div className="nav-sec">Bring data in</div>
+      <NavLink to="/import">Import</NavLink>
       <NavLink to="/rules">Rules</NavLink>
       <NavLink to="/formats">Bank formats</NavLink>
+      <div className="nav-sec">History</div>
       <NavLink to="/activity">Activity</NavLink>
       <ThemeSwitch />
     </nav>
@@ -75,7 +78,9 @@ function App() {
             <Route path="/" element={<Dashboard />} />
             <Route path="/transactions" element={<Transactions />} />
             <Route path="/import" element={<ImportPage />} />
-            <Route path="/accounts" element={<Accounts />} />
+            <Route path="/reports" element={<Reports view="sheet" />} />
+            <Route path="/reports/spent-earned" element={<Reports view="flow" />} />
+            <Route path="/accounts" element={<Navigate to="/reports" replace />} />
             <Route path="/people" element={<People />} />
             <Route path="/ledger" element={<LedgerPage />} />
             <Route path="/rules" element={<Rules />} />

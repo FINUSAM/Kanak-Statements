@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, NavLink, useNavigate } from "react-router-dom";
 import { AccountNode, del, get, invalidateAccounts, patch, RootType } from "../api";
 import { AccountSelect, ErrorBox, Modal, useAsync } from "../components/common";
 import { CreateAccountModal } from "../components/CreateAccount";
@@ -23,7 +23,11 @@ const leaves = (n: AccountNode): number => (n.is_group ? n.children.reduce((s, c
 /** Nothing in it, nothing this month and no statements: hidden while "Hide unused" is on. */
 const quietLeaf = (n: AccountNode) => !n.is_group && !n.balance && !n.activity && !n.imported_to;
 
-export default function Accounts() {
+/** The two reports, each its own page: the balance sheet, and a month's spending and income. */
+export type ReportView = "sheet" | "flow";
+const VIEWS: [ReportView, string, string][] = [["sheet", "/reports", "What you have & owe"], ["flow", "/reports/spent-earned", "Spent & earned"]];
+
+export default function Reports({ view }: { view: ReportView }) {
   const months = monthOptions();
   const [month, setMonth] = useState(months[0].value);
   const [archived, setArchived] = useState(false);
@@ -60,9 +64,12 @@ export default function Accounts() {
   const matches = (n: AccountNode): boolean => (n.is_group ? n.children.some(matches) : n.name.toLowerCase().includes(needle));
   const shown = (n: AccountNode): boolean =>
     needle ? matches(n) : n.parent_id === null || (n.is_group ? n.children.length === 0 || n.children.some(shown) : !(quiet && quietLeaf(n)));
+  // the root types this page shows (the other page has the rest)
+  const onPage = (n: AccountNode) => (view === "sheet") === ["asset", "liability", "equity"].includes(n.root_type);
+  const pageRoots = tree?.filter(onPage) ?? [];
   let hidden = 0;
   const countHidden = (ns: AccountNode[]) => ns.forEach((n) => { if (n.is_group) countHidden(n.children); else if (quietLeaf(n)) hidden++; });
-  if (tree) countHidden(tree);
+  countHidden(pageRoots);
   let found = 0;
 
   /** Rows of one side. `flip` shows what you owe and what you earned as positive (the right-hand side). */
@@ -139,15 +146,20 @@ export default function Accounts() {
   return (
     <>
       <div className="head">
-        <div><h1>Accounts</h1><p>Your balance sheet and this month's income and spending · <a href="#" onClick={(e) => { e.preventDefault(); setHelp(!help); }}>{help ? "hide help" : "how this works"}</a></p></div>
+        <div><h1>Reports</h1><p>{view === "sheet" ? "What you have and what you owe, as of today" : `What you spent and earned in ${monthLabel}`} · <a href="#" onClick={(e) => { e.preventDefault(); setHelp(!help); }}>{help ? "hide help" : "how this works"}</a></p></div>
         <div className="act">
-          <button className="btn pri" onClick={() => setCreating({ parent: tree?.[0]?.children?.[0]?.id ?? tree?.[0]?.id ?? 0 })}>+ New group / account</button>
+          <button className="btn pri" onClick={() => setCreating({ parent: pageRoots[0]?.children?.[0]?.id ?? pageRoots[0]?.id ?? 0 })}>+ New group / account</button>
         </div>
+      </div>
+      <div className="tabs" style={{ marginBottom: 12 }}>
+        {VIEWS.map(([v, to, label]) => <NavLink key={v} to={to} end className={view === v ? "on" : ""}>{label}</NavLink>)}
       </div>
       {help && (
         <div className="card small" style={{ marginBottom: 12 }}>
           <ul style={{ paddingLeft: 18, margin: 0 }}>
-            <li><b>Left:</b> what you have (assets, including what people owe you). <b>Right:</b> what you owe, your opening equity, and what you've earned minus spent so far. Both sides add up to the same total.</li>
+            {view === "sheet"
+              ? <li><b>Left:</b> what you have (assets, including what people owe you). <b>Right:</b> what you owe, your opening equity, and what you've earned minus spent so far. Both sides add up to the same total. The month column shows each account's change in that month.</li>
+              : <li><b>Left:</b> what you spent in the month, by category. <b>Right:</b> what you earned. Pick another month above.</li>}
             <li><b>Groups</b> nest to any depth. <b>Accounts</b> are the leaves transactions post to. The 5 top-level types are fixed.</li>
             <li><b>People</b>: a <span className="pos">positive</span> balance means they owe you, <span className="neg">negative</span> means you owe them.</li>
             <li>Accounts with transactions can be <b>archived</b>, not deleted. Moving an account to another group keeps its history.</li>
@@ -157,18 +169,19 @@ export default function Accounts() {
       )}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 12 }}>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find an account…" style={{ flex: 1, minWidth: 180, maxWidth: 320 }} />
-        <select value={month} onChange={(e) => setMonth(e.target.value)} title="Month for the activity columns and income & spending">
+        <select value={month} onChange={(e) => setMonth(e.target.value)} title={view === "sheet" ? "Month for the change column" : "Month to show"}>
           {months.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
         </select>
         <label className="small"><input type="checkbox" checked={quiet} onChange={(e) => toggleQuiet(e.target.checked)} /> Hide unused{quiet && hidden ? ` (${hidden})` : ""}</label>
         <label className="small"><input type="checkbox" checked={archived} onChange={(e) => setArchived(e.target.checked)} /> Show archived</label>
         <span style={{ flex: 1 }} />
-        <button className="btn sm" onClick={() => setShut(new Set(tree ? subGroups(tree) : []))}>Collapse all</button>
-        <button className="btn sm" onClick={() => setShut(new Set())}>Expand all</button>
+        <button className="btn sm" onClick={() => setShut(new Set([...shut, ...subGroups(pageRoots)]))}>Collapse all</button>
+        <button className="btn sm" onClick={() => { const keep = new Set(shut); subGroups(pageRoots).forEach((id) => keep.delete(id)); setShut(keep); }}>Expand all</button>
       </div>
       <ErrorBox error={error} />
       {tree && (
         <>
+          {view === "sheet" ? (
           <div className="grid two sheet">
             {side("What you have", root("asset"), "sheet", false, foot("Total", assets, "sheet"))}
             {side("What you owe & equity", [...root("liability"), ...root("equity")], "sheet", true, foot("Total", owed + equity + result, "sheet"),
@@ -180,10 +193,12 @@ export default function Accounts() {
                   </tr>
                 </>))}
           </div>
-          <div className="grid two sheet" style={{ marginTop: 16 }}>
+          ) : (
+          <div className="grid two sheet">
             {side(`Spent · ${monthLabel}`, root("expense"), "flow", false, foot("Total spent", spent, "flow"))}
             {side(`Earned · ${monthLabel}`, root("income"), "flow", false, foot("Total earned", earned, "flow"))}
           </div>
+          )}
           {needle && found === 0 && <div className="empty">No account matches “{q}”.</div>}
         </>
       )}

@@ -26,7 +26,7 @@ def set_lines(s: Session, t: Transaction, counters: list[tuple[int, int]], *, by
               opening: bool = False) -> None:
     """Replace a transaction's lines: its statement line (if any) plus the given counter lines."""
     if t.opening_for and not opening:
-        raise LedgerError("This is an account's opening balance; change it in that account's settings on the Accounts page")
+        raise LedgerError("This is an account's opening balance; change it in that account's settings on the Reports page")
     if not counters:
         raise LedgerError("At least one line is needed")
     accounts = {a.id: a for a in s.scalars(select(Account).where(Account.id.in_([c[0] for c in counters])))}
