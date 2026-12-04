@@ -79,8 +79,28 @@ export default function Transactions() {
     if (params.get("max")) p.set("max_amount", params.get("max")!);
     if (batch) p.set("batch_id", batch);
     if (params.get("q")) p.set("q", params.get("q")!);
+    if (sort !== "date") p.set("sort", sort);
+    if (order) p.set("order", order);
     return p;
   }
+
+  // ?sort=payee&order=asc. Click a heading to sort by it; click it again to turn the order round.
+  const sort = params.get("sort") ?? "date";
+  const order = params.get("order") as "asc" | "desc" | null;
+  const startsDesc = (col: string) => col === "date" || col === "amount";  // newest / largest first, names A to Z
+  const isDesc = order ? order === "desc" : startsDesc(sort);
+  function sortBy(col: string) {
+    const desc = col === sort ? !isDesc : startsDesc(col);
+    lastTick.current = null;  // a Shift-click range would mean different rows now
+    setMany({ sort: col === "date" ? null : col, order: desc === startsDesc(col) ? null : desc ? "desc" : "asc" });
+  }
+  const Th = ({ col, label, num }: { col: string; label: string; num?: boolean }) => (
+    <th className={`sortable${num ? " num" : ""}${sort === col ? " on" : ""}`} onClick={() => sortBy(col)}
+      aria-sort={sort === col ? (isDesc ? "descending" : "ascending") : "none"}
+      title={sort === col ? "Click to turn the order round" : `Sort by ${label.toLowerCase()}`}>
+      {label}<span className="arrow">{sort === col ? (isDesc ? "▼" : "▲") : "▲"}</span>
+    </th>
+  );
 
   // Ticked rows, for categorizing many at once. A different filter or tab starts a fresh selection.
   const [sel, setSel] = useState<Set<number>>(new Set());
@@ -202,7 +222,8 @@ export default function Transactions() {
                 <input type="checkbox" checked={allShown} title={allShown ? "Untick all" : "Tick every row shown"}
                   ref={(el) => { if (el) el.indeterminate = sel.size > 0 && !allShown; }}
                   onChange={() => { setSel(allShown ? new Set() : new Set(items.map((t) => t.id))); lastTick.current = null; }} />
-              </th><th>Date</th><th>Account</th><th>Payee</th><th>Category</th><th className="num">Amount</th></tr></thead>
+              </th><Th col="date" label="Date" /><Th col="account" label="Account" /><Th col="payee" label="Payee" />
+                <Th col="category" label="Category" /><Th col="amount" label="Amount" num /></tr></thead>
               <tbody>
                 {items.map((t, i) => {
                   const view = t.seen_from;

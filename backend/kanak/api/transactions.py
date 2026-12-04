@@ -11,7 +11,7 @@ from .. import rules as rules_mod
 from ..db import get_session
 from ..models import STATEMENT_KINDS, Account, Line, Payee, Rule, Transaction
 from ..seed import system_account
-from . import LineIn, account_paths, parse_month, short_path
+from . import LineIn, account_labels, account_paths, parse_month, short_path
 
 router = APIRouter(tags=["transactions"])
 
@@ -71,12 +71,15 @@ def list_txns(account_id: int | None = None, accounts: str | None = None, exclud
               categories: str | None = None, direction: str | None = None,
               min_amount: float | None = None, max_amount: float | None = None,
               batch_id: int | None = None, limit: int = 100, offset: int = 0, ids_only: bool = False,
+              sort: str = "date", order: str | None = None,
               s: Session = Depends(get_session)):
     """`accounts` (comma-separated ids, groups include everything under them) shows entries touching any of
     them, seen from their side. `direction` and the amount limits use that same amount: what went into or
     out of the chosen accounts, or with none chosen, the statement amount (manual entries: the money
     account's side). `exclude_accounts` hides every entry that touches any of those (and what is under them).
-    `ids_only` returns just the ids of every match (no paging), to select them all at once."""
+    `ids_only` returns just the ids of every match (no paging), to select them all at once.
+    `sort` is date, account, payee, category or amount; `order` is asc or desc (dates and amounts start
+    newest / largest first, names A to Z). Each column sorts on what the list shows in it."""
     query = select(Transaction).options(selectinload(Transaction.lines), selectinload(Transaction.payee))
     if batch_id:
         query = query.where(Transaction.batch_id == batch_id)
@@ -146,7 +149,7 @@ def list_txns(account_id: int | None = None, accounts: str | None = None, exclud
         func.coalesce(func.sum(case((sums.c.amt < 0, sums.c.amt))), 0))).one()
     if ids_only:
         return {"total": total, "ids": list(s.scalars(query.with_only_columns(Transaction.id).order_by(None)))}
-    rows = s.scalars(query.order_by(Transaction.date.desc(), Transaction.seq.desc(), Transaction.id.desc())
+    rows = s.scalars(query.order_by(*_sort_keys(s, sort, order, amt, chosen))
                      .limit(min(limit, 500)).offset(offset))
     paths, names = account_paths(s), _rule_names(s)
     items = []
@@ -156,6 +159,50 @@ def list_txns(account_id: int | None = None, accounts: str | None = None, exclud
             out["seen_from"] = _seen_from(t, chosen, paths)
         items.append(out)
     return {"total": total, "money_in": money_in, "money_out": money_out, "items": items}
+
+
+SORTS = ("date", "account", "payee", "category", "amount")
+MONEY_KINDS = STATEMENT_KINDS + ("cash",)
+
+
+def _sort_keys(s: Session, sort: str, order: str | None, amt, chosen: set[int]) -> list:
+    """ORDER BY for the list. Every sort ends on date, newest first, so rows that tie stay in a steady order
+    and "Load more" pages never repeat or skip a row."""
+    if sort not in SORTS:
+        raise HTTPException(422, f"sort must be one of: {', '.join(SORTS)}")
+    if order not in (None, "asc", "desc"):
+        raise HTTPException(422, "order must be asc or desc")
+    newest = [Transaction.date.desc(), Transaction.seq.desc(), Transaction.id.desc()]
+    if sort == "date":
+        return newest if order != "asc" else [Transaction.date.asc(), Transaction.seq.asc(), Transaction.id.asc()]
+
+    # accounts sort by the path the list shows ("Food › Eating out"), A to Z: each account's place in that order
+    labels = account_labels(s)
+    rank = {a: i for i, a in enumerate(sorted(labels, key=lambda a: labels[a].lower()))}
+
+    def first_name(*where):  # the first, A to Z, among an entry's lines that match `where`
+        return (select(func.min(case(rank, value=Line.account_id))).join(Account, Account.id == Line.account_id)
+                .where(Line.transaction_id == Transaction.id, *where).correlate(Transaction).scalar_subquery())
+
+    if sort == "amount":
+        key = amt
+    elif sort == "payee":
+        payee = select(Payee.name).where(Payee.id == Transaction.payee_id).correlate(Transaction).scalar_subquery()
+        key = func.lower(func.coalesce(payee, Transaction.description))
+    elif sort == "account":
+        # the account the row shows: one of the chosen accounts, else the statement's, else (manual) the money side
+        if chosen:
+            key = first_name(Line.account_id.in_(chosen))
+        else:
+            key = func.coalesce(case(rank, value=Transaction.source_account_id), first_name(Account.kind.in_(MONEY_KINDS)))
+    else:  # category: the other side of the entry (a split sorts by its first category)
+        if chosen:
+            key = first_name(Line.account_id.not_in(chosen))
+        else:
+            key = first_name(Line.is_source.is_(False),
+                             or_(Transaction.source_account_id.is_not(None), Account.kind.not_in(MONEY_KINDS)))
+    desc = order == "desc" if order else sort == "amount"
+    return [(key.desc() if desc else key.asc()).nulls_last(), *newest]
 
 
 def _seen_from(t: Transaction, chosen: set[int], paths: dict) -> dict:

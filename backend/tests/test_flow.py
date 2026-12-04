@@ -505,3 +505,30 @@ def test_filters_by_date_range_several_accounts_direction_and_amount(client):
     assert get(exclude_accounts=str(pal))[0] == ["Kit paid back", "Lunch"]
     assert get(exclude_accounts=str(people)) == (["Lunch"], 0, -700)
     assert get(accounts=str(cash), exclude_accounts=str(food))[0] == ["Gave Pal", "Kit paid back"]
+
+
+def test_sort_by_each_column(client):
+    """Each column sorts on what the list shows in it, either way round, and ties stay newest first."""
+    cash = acct_id(client, "Assets › Cash & wallets › Cash in hand")
+    zeta = new_account(client, "Assets › Cash & wallets", "Zeta wallet", kind="cash")
+    abe = new_account(client, "Assets › People", "Abe", kind="person")
+    food = acct_id(client, "Expenses › Food › Eating out")
+    add = lambda d, desc, lines: client.post("/api/transactions", json={"date": d, "description": desc, "lines": lines})  # noqa: E731
+    add("2026-08-01", "bread", [{"account_id": zeta, "amount": -300}, {"account_id": food, "amount": 300}])
+    add("2026-08-15", "Apples", [{"account_id": cash, "amount": -4300}, {"account_id": abe, "amount": 4300}])
+    add("2026-09-02", "Cake", [{"account_id": cash, "amount": 1200}, {"account_id": abe, "amount": -1200}])
+
+    def order(**p):
+        return [t["description"] for t in client.get("/api/transactions", params=p).json()["items"]]
+
+    assert order() == ["Cake", "Apples", "bread"]
+    assert order(sort="date", order="asc") == ["bread", "Apples", "Cake"]
+    assert order(sort="payee") == ["Apples", "bread", "Cake"]  # A to Z, whatever the case
+    assert order(sort="payee", order="desc") == ["Cake", "bread", "Apples"]
+    assert order(sort="amount") == ["Cake", "bread", "Apples"]  # most money in first
+    assert order(sort="amount", order="asc") == ["Apples", "bread", "Cake"]
+    assert order(sort="account") == ["Cake", "Apples", "bread"]  # by the path shown: Cash & wallets › Cash in hand (newest first), then … › Zeta wallet
+    assert order(sort="category") == ["bread", "Cake", "Apples"]  # Food › Eating out, then People › Abe (by the path shown, not just "Abe")
+    # from Abe's side the "category" is the cash account, and the amounts flip
+    assert order(accounts=str(abe), sort="amount") == ["Apples", "Cake"]
+    assert client.get("/api/transactions", params={"sort": "colour"}).status_code == 422

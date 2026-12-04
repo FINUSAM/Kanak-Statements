@@ -239,6 +239,11 @@ tr.dup td{color:var(--meta-ink)}
 /* ticking rows on Transactions, to categorize many at once */
 th.pick,td.pick{width:30px;padding-right:0;user-select:none;cursor:pointer}
 td.pick input,th.pick input{cursor:pointer;margin:0}
+th.sortable{cursor:pointer;user-select:none;white-space:nowrap}
+th.sortable:hover,th.sortable.on{color:var(--ink)}
+th.sortable .arrow{display:inline-block;margin-left:4px;font-size:9px;visibility:hidden}
+th.sortable:hover .arrow{visibility:visible;opacity:.4}
+th.sortable.on .arrow{visibility:visible;opacity:1}
 tr.picked td{background:var(--blue-soft)}
 tr.click.picked:hover td{background:var(--blue-soft)}
 .banner.bulk{background:var(--panel);border-color:var(--ink)}
