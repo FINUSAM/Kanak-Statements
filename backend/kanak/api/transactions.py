@@ -355,13 +355,37 @@ class IdsIn(BaseModel):
     ids: list[int]
 
 
+def _counters(t: Transaction) -> list[Line]:
+    return [l for l in t.lines if not l.is_source]
+
+
+def _only_the_rest(t: Transaction, uncat: int) -> bool:
+    """Picking a category for this changes only its Uncategorized part: a manual entry, or a split where some
+    of it is already sorted out. The rest of it stays as it is."""
+    counters = _counters(t)
+    return any(l.account_id == uncat for l in counters) and (
+        not t.source_account_id or any(l.account_id != uncat for l in counters))
+
+
+def _left_alone(t: Transaction, uncat: int, account_id: int | None = None) -> bool:
+    """A matched transfer, a manual entry with nothing left to sort out, or "move it to its own account"."""
+    if t.status == "linked" or (account_id is not None and t.source_account_id == account_id):
+        return True
+    if not t.source_account_id:
+        counters = _counters(t)
+        return not any(l.account_id == uncat for l in counters) or (
+            account_id is not None and any(l.account_id == account_id for l in counters))  # not onto its own side
+    return False
+
+
 @router.post("/transactions/categorize/preview")
 def bulk_categorize_preview(body: IdsIn, s: Session = Depends(get_session)):
     """What categorizing these at once would do, before doing it: how many change, how many are left as they
     are (manual entries and matched transfers), and how many are splits that would become one category."""
+    uncat = ledger.uncategorized_id(s)
     rows = list(s.scalars(select(Transaction).options(selectinload(Transaction.lines)).where(Transaction.id.in_(body.ids))))
-    alone = [t for t in rows if t.status == "linked" or not t.source_account_id]
-    splits = [t for t in rows if t not in alone and sum(1 for l in t.lines if not l.is_source) > 1]
+    alone = [t for t in rows if _left_alone(t, uncat)]
+    splits = [t for t in rows if t not in alone and not _only_the_rest(t, uncat) and len(_counters(t)) > 1]
     return {"count": len(rows), "left_alone": len(alone), "splits": len(splits)}
 
 
@@ -369,10 +393,25 @@ def bulk_categorize_preview(body: IdsIn, s: Session = Depends(get_session)):
 def bulk_categorize(body: BulkIn, response: Response, s: Session = Depends(get_session)):
     with activity.tracked(s, response, "Categorized") as _t:
         done, skipped, payees_seen = 0, 0, set()
+        uncat = ledger.uncategorized_id(s)
         for t in s.scalars(select(Transaction).where(Transaction.id.in_(body.ids))):
-            # a matched transfer, a manual entry (no statement side) or "move it to its own account" is left alone
-            if t.status == "linked" or not t.source_account_id or t.source_account_id == body.account_id:
+            if _left_alone(t, uncat, body.account_id):
                 skipped += 1
+                continue
+            if _only_the_rest(t, uncat):
+                # only what's in Uncategorized moves; the lines already sorted out keep their accounts and memos
+                kept = [l for l in _counters(t) if l.account_id != uncat]
+                rest = sum(l.amount for l in _counters(t) if l.account_id == uncat)
+                lines = [(l.account_id, l.amount) for l in kept]
+                memos = [l.memo for l in kept]
+                same = next((i for i, (a, _) in enumerate(lines) if a == body.account_id), None)
+                if same is None:
+                    lines.append((body.account_id, rest))
+                    memos.append(None)
+                else:  # already one of its categories: that line takes the rest too
+                    lines[same] = (body.account_id, lines[same][1] + rest)
+                ledger.set_lines(s, t, lines, by="manual", memos=memos)
+                done += 1
                 continue
             ledger.set_lines(s, t, [(body.account_id, -t.source_amount)], by="manual")
             done += 1
@@ -388,21 +427,23 @@ def bulk_categorize(body: BulkIn, response: Response, s: Session = Depends(get_s
 @router.get("/review/groups")
 def review_groups(s: Session = Depends(get_session)):
     """Uncategorized rows grouped by payee, biggest groups first, with a suggestion from history."""
-    rows = list(s.scalars(select(Transaction).options(selectinload(Transaction.payee))
+    rows = list(s.scalars(select(Transaction).options(selectinload(Transaction.payee), selectinload(Transaction.lines))
                           .where(Transaction.status.in_(("uncategorized", "transfer_pending")))))
+    uncat = system_account(s, "Uncategorized").id
     groups: dict = {}
     for t in rows:
         key = t.payee_id or f"t{t.id}"
         g = groups.setdefault(key, {"payee_id": t.payee_id, "payee": t.payee.name if t.payee else t.description[:40],
                                     "ids": [], "total": 0, "count": 0, "transfer_pending": False, "examples": []})
         g["ids"].append(t.id)
-        g["total"] += t.source_amount
+        # only the part still to sort out, as money in or out (the whole row, unless part of it is categorized
+        # already or it is a manual entry with no statement side)
+        g["total"] -= sum(l.amount for l in t.lines if l.account_id == uncat)
         g["count"] += 1
         g["transfer_pending"] |= t.status == "transfer_pending"
         if len(g["examples"]) < 2:
             g["examples"].append(t.description)
     paths = account_paths(s)
-    uncat = system_account(s, "Uncategorized").id
     payee_ids = [g["payee_id"] for g in groups.values() if g["payee_id"]]
     history: dict[int, Counter] = {}
     if payee_ids:
