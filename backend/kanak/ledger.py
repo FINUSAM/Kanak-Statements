@@ -56,7 +56,7 @@ def set_lines(s: Session, t: Transaction, counters: list[tuple[int, int]], *, by
     uncat = uncategorized_id(s)
     if status:
         t.status = status
-    elif all(a == uncat for a, _ in counters):
+    elif any(a == uncat for a, _ in counters):  # even part of it left to sort out: it belongs in Review
         t.status = "uncategorized"
     elif len(counters) == 1 and is_transfer_target(accounts[counters[0][0]]):
         t.status = "transfer"

@@ -309,7 +309,7 @@ def create_manual(body: ManualIn, response: Response, s: Session = Depends(get_s
                         status="categorized", categorized_by="manual", notes=(body.notes or "").strip() or None)
         s.add(t)
         s.flush()
-        ledger.set_lines(s, t, [(l.account_id, l.amount) for l in body.lines], by="manual", status="categorized",
+        ledger.set_lines(s, t, [(l.account_id, l.amount) for l in body.lines], by="manual",
                          memos=[l.memo for l in body.lines])
         s.commit()
         return txn_out(t, account_paths(s), _rule_names(s))
@@ -324,7 +324,7 @@ def update_manual(tid: int, body: ManualIn, response: Response, s: Session = Dep
         t.date, t.description = body.date, body.description.strip()
         if "notes" in body.model_fields_set:  # editing the entry without a note keeps the one it has
             t.notes = (body.notes or "").strip() or None
-        ledger.set_lines(s, t, [(l.account_id, l.amount) for l in body.lines], by="manual", status="categorized",
+        ledger.set_lines(s, t, [(l.account_id, l.amount) for l in body.lines], by="manual",
                          memos=[l.memo for l in body.lines])
         s.commit()
         return txn_out(t, account_paths(s), _rule_names(s))
